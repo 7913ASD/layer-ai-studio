@@ -1,6 +1,6 @@
 # Layer · AI 应用工坊
 
-[打开在线工作台](https://layer-build-studio.bws52673.chatgpt.site) · [验证记录与测试方法](docs/verification.md) · [可迁移的检查协议](contracts/README.md)
+[打开在线工作台](https://layer-build-studio.bws52673.chatgpt.site) · [设计与取舍](docs/design.md) · [验证记录与测试方法](docs/verification.md) · [可迁移的检查协议](contracts/README.md)
 
 用自然语言生成一个可以当场操作的小应用，继续提出修改，再决定保留哪一版。无需注册。可以查看源码、下载单文件 HTML，或导出带有实际观测值的 JSON 检查记录。
 
@@ -24,6 +24,7 @@ git clone https://github.com/7913ASD/layer-ai-studio.git
 cd layer-ai-studio
 npm ci
 npm test
+npm run verify -- docs/sample-report.json
 npm run typecheck
 npm run lint
 cp .env.example .dev.vars
