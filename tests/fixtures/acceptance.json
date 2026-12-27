@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "scenario": "request-inspector",
+  "description": "Synthetic fixtures only. The expected counts are specified independently of generated code.",
+  "prompts": [
+    "帮我做一个 API 日志分析页，能粘贴 JSON 数组。字段是 at、service、requestId、status、ms。按服务筛选，显示请求次数、5xx 失败率和记录明细。失败率保留一位小数，空数据用 — 表示。默认内置示例 A。",
+    "增加按请求去重开关。先筛选服务，再按 service 和 requestId 分组，取 at 最新的一条，时间相同取输入中靠后的一条。打开后只统计和展示这些行，关闭时恢复原来的口径。保留原有粘贴和筛选功能。"
+  ],
+  "assertions": [
+    {"fixture":"a","service":"*","deduplicate":false,"total":4,"failures":2,"rate":"50.0%","failedIds":["A","B"]},
+    {"fixture":"a","service":"*","deduplicate":true,"total":3,"failures":1,"rate":"33.3%","failedIds":["B"]},
+    {"fixture":"a","service":"checkout","deduplicate":false,"total":3,"failures":2,"rate":"66.7%","failedIds":["A","B"]},
+    {"fixture":"a","service":"checkout","deduplicate":true,"total":2,"failures":1,"rate":"50.0%","failedIds":["B"]},
+    {"fixture":"b","service":"*","deduplicate":false,"total":5,"failures":2,"rate":"40.0%","failedIds":["D","E"]},
+    {"fixture":"b","service":"*","deduplicate":true,"total":3,"failures":0,"rate":"0.0%","failedIds":[]},
+    {"fixture":"b","service":"checkout","deduplicate":true,"total":2,"failures":0,"rate":"0.0%","failedIds":[]},
+    {"fixture":"c","service":"*","deduplicate":true,"total":2,"failures":1,"rate":"50.0%","failedIds":["G"]},
+    {"fixture":"empty","service":"*","deduplicate":false,"total":0,"failures":0,"rate":"—","failedIds":[]}
+  ],
+  "negativeControl": "去重时直接取最后一行应使 B 失败。仅按 requestId 分组或同一时间取首行均应使 C 失败。"
+}

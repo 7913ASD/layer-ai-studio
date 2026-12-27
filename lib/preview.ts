@@ -1,0 +1,369 @@
+export type AppCode = { html: string; css: string; js: string };
+export type Check = {
+  rule: string;
+  status: "pass" | "fail" | "unknown";
+  expected?: string;
+  actual?: string;
+  source: "server" | "browser" | "fixture";
+  durationMs: number;
+};
+type Scenario = "generic" | "requests-v1" | "requests-v2";
+
+const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 140);
+
+// A fast diagnostic for common generation mistakes. The actual boundary is
+// an opaque-origin sandbox plus a restrictive CSP, never this pattern check.
+function structureIssue(code: AppCode): string {
+  if (!code || [code.html, code.css, code.js].some((v) => typeof v !== "string"))
+    return "html、css 和 js 必须都是字符串";
+  const { html, css, js } = code;
+  if (!html.trim() && !js.trim()) return "缺少页面内容";
+  if (/<\/?script\b/i.test(html) || /<\/script\b/i.test(js) || /<\/style\b/i.test(css))
+    return "脚本和样式请放在独立字段中，不能包含提前闭合的标签";
+  if (/<(?:base|meta|link|iframe|frame|object|embed|portal|fencedframe)\b/i.test(html))
+    return "请移除页面元信息、外链和嵌套文档";
+  for (const [tag] of html.matchAll(/<[a-z][^<>]*>/gi)) {
+    if (/\s(?:srcset|srcdoc|ping)\s*=/i.test(tag)) return "请移除额外资源或嵌套文档";
+    const targets =
+      /\s(?:src|(?:xlink:)?href|action|formaction|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+    for (const [, double, single, bare] of tag.matchAll(targets)) {
+      const url = (double ?? single ?? bare).trim();
+      if (url && !/^(?:#|data:image\/)/i.test(url)) return "页面只能使用内联资源和页内锚点";
+    }
+  }
+  if (
+    /@import\b|url\(\s*(?:["']\s*)?(?:https?:|\/|\.\.?(?:\/|\\)|javascript:|data:text|blob:|file:)/i.test(
+      css + "\n" + html,
+    ) ||
+    /\b(?:src|href|action|formaction|poster)\s*=\s*["']\s*(?:https?:|\/|javascript:|data:text|blob:|file:)/i.test(
+      js,
+    )
+  )
+    return "页面只能使用内联资源";
+  if (
+    /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|eval|import)\s*\(|\bimport\s+(?:["'{*]|\w+\s+from\b)/.test(
+      js,
+    ) ||
+    /\bwindow\s*\.\s*(?:open\s*\(|parent\b|top\b)|\b(?:parent|top|opener)\s*\.\s*(?:postMessage|location|document)\b|\blocation\s*(?:\.\s*(?:href\s*=|replace\s*\(|assign\s*\()|=(?!=))/.test(
+      js,
+    )
+  )
+    return "请移除网络请求、动态执行、跳转或跨窗口访问";
+  return "";
+}
+
+export function validateCode(code: AppCode): Check[] {
+  const start = Date.now();
+  const issue = structureIssue(code);
+  return [
+    {
+      rule: "页面结构与资源",
+      source: "server",
+      status: issue ? "fail" : "pass",
+      expected: "独立运行的 HTML、CSS 和 JS",
+      actual: issue || "结构检查通过",
+      durationMs: Date.now() - start,
+    },
+  ];
+}
+
+const policy =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
+
+function documentFor(code: AppCode, probe = ""): string {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
+${probe}<style>${code.css}</style></head>
+<body>${code.html}<script>
+${code.js}
+</script></body></html>`;
+}
+
+/** Use only as srcDoc of an iframe sandboxed with allow-scripts alone. */
+export function previewDocument(code: AppCode): string {
+  return documentFor(structureIssue(code) ? { html: "页面未通过结构检查", css: "", js: "" } : code);
+}
+
+// Synthetic inputs and independent expected observations from acceptance.json.
+// Do not derive these expectations with the candidate's aggregation logic.
+const fixtures = {
+  a: [
+    { at: "2026-01-12T10:00:01Z", service: "checkout", requestId: "A", status: 503, ms: 820 },
+    { at: "2026-01-12T10:00:02Z", service: "checkout", requestId: "A", status: 200, ms: 115 },
+    { at: "2026-01-12T10:00:03Z", service: "checkout", requestId: "B", status: 500, ms: 430 },
+    { at: "2026-01-12T10:00:04Z", service: "catalog", requestId: "C", status: 200, ms: 64 },
+  ],
+  b: [
+    { at: "2026-01-12T10:11:05Z", service: "catalog", requestId: "F", status: 200, ms: 37 },
+    { at: "2026-01-12T10:11:04Z", service: "checkout", requestId: "E", status: 200, ms: 210 },
+    { at: "2026-01-12T10:11:03Z", service: "checkout", requestId: "D", status: 201, ms: 125 },
+    { at: "2026-01-12T10:11:02Z", service: "checkout", requestId: "E", status: 504, ms: 990 },
+    { at: "2026-01-12T10:11:01Z", service: "checkout", requestId: "D", status: 503, ms: 757 },
+  ],
+  c: [
+    { at: "2026-01-12T10:22:01Z", service: "checkout", requestId: "G", status: 200, ms: 85 },
+    { at: "2026-01-12T10:22:02Z", service: "catalog", requestId: "G", status: 201, ms: 61 },
+    { at: "2026-01-12T10:22:01Z", service: "checkout", requestId: "G", status: 503, ms: 640 },
+  ],
+  empty: [],
+};
+
+type Step = {
+  paste?: keyof typeof fixtures;
+  service: "*" | "checkout";
+  dedup: boolean;
+  initial?: boolean;
+};
+
+export function plan(scenario: Scenario) {
+  const steps: { rule: string; action: Step; expected: string }[] = [];
+  if (scenario === "generic") return steps;
+  const add = (rule: string, action: Step, expected: string) => {
+    if (!action.dedup || scenario === "requests-v2") steps.push({ rule, action, expected });
+  };
+  const all: Step = { service: "*", dedup: false };
+  const checkout: Step = { service: "checkout", dedup: false };
+  const rawA = "4 次 · 50.0% · A/200 A/503 B/500 C/200";
+  add("A · 默认示例", { ...all, initial: true }, rawA);
+  add("A · 粘贴全部", { ...all, paste: "a" }, rawA);
+  add("A · 筛选 checkout", checkout, "3 次 · 66.7% · A/200 A/503 B/500");
+  add("A · checkout 去重", { ...checkout, dedup: true }, "2 次 · 50.0% · A/200 B/500");
+  add("A · 全部去重", { ...all, dedup: true }, "3 次 · 33.3% · A/200 B/500 C/200");
+  if (scenario === "requests-v2") add("A · 关闭去重", all, rawA);
+  add("B · 粘贴倒序日志", { ...all, paste: "b" }, "5 次 · 40.0% · D/201 D/503 E/200 E/504 F/200");
+  add("B · 全部去重", { ...all, dedup: true }, "3 次 · 0.0% · D/201 E/200 F/200");
+  add("B · checkout 去重", { ...checkout, dedup: true }, "2 次 · 0.0% · D/201 E/200");
+  add("C · 跨服务同名请求", { ...all, paste: "c", dedup: true }, "2 次 · 50.0% · G/201 G/503");
+  add("空数组", { ...all, paste: "empty" }, "0 次 · — · 无明细");
+  return steps;
+}
+
+// This bootstrap runs before any candidate markup, entirely inside the sandbox.
+// Use plain JS here so transpilation/minification cannot introduce free variables.
+// Only observations cross the private port. No expected values or host data enter.
+const probeScript = String.raw`
+(() => {
+  const script = document.currentScript
+  const { id, actions, v2, input } = JSON.parse(script.dataset.config)
+  script.remove()
+  const { port1, port2 } = new MessageChannel()
+  const report = port1.postMessage.bind(port1)
+  parent.postMessage(id, "*", [port2])
+  const delay = window.setTimeout.bind(window)
+  const wait = ms => new Promise(resolve => delay(resolve, ms))
+  const now = performance.now.bind(performance)
+  const begin = now()
+  const brief = value => String(value).replace(/\s+/g, " ").slice(0, 140)
+  let error = ""
+  function record(message) {
+    if (!error) error = brief(message || "").trim() || "页面运行异常"
+  }
+  window.addEventListener("error", e => record(e.message || "资源加载失败"), true)
+  window.addEventListener("unhandledrejection", e => record(e.reason?.message || e.reason), true)
+  document.addEventListener("securitypolicyviolation", e => record("浏览器阻止了 " + e.violatedDirective))
+  function shown(el) {
+    if (!el?.getClientRects().length) return false
+    if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+    const rect = el.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+  function rendered() {
+    if (!document.body) return false
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node; (node = walker.nextNode()); ) {
+      if (node.textContent.trim() && shown(node.parentElement)) return true
+    }
+    return Array.from(document.body.querySelectorAll("img,svg,canvas,button,input,textarea,select,video")).some(shown)
+  }
+  function element(id, selector = "") {
+    const el = document.querySelector(selector + '[data-testid="' + id + '"]')
+    if (!el || el.disabled) throw Error("缺少可用控件 " + id)
+    return el
+  }
+  function changed(el) {
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }))
+  }
+  function read(id) {
+    const el = element(id)
+    if (!shown(el)) throw Error("不可见 " + id)
+    return brief(el.innerText.trim())
+  }
+  async function setFilters(step) {
+    const service = element("service", "select")
+    if (!step.initial && service.value !== step.service) {
+      service.value = step.service
+      changed(service)
+      await wait(30)
+    }
+    if (v2) {
+      const box = element("dedup", "input[type=checkbox]")
+      if (!step.initial && box.checked !== step.dedup) {
+        box.click()
+        await wait(30)
+      }
+      if (element("dedup").checked !== step.dedup) throw Error("去重开关状态错误")
+    }
+    if (element("service").value !== step.service) throw Error("服务选择错误")
+  }
+  async function observe(step) {
+    // Some pages disable their filters once the last row disappears.
+    if (step.paste === "empty") await setFilters(step)
+    if (step.paste) {
+      const logs = element("logs", "textarea")
+      const text = JSON.stringify(input[step.paste])
+      logs.setSelectionRange(0, logs.value.length)
+      let insert = true
+      if (typeof DataTransfer === "function" && typeof ClipboardEvent === "function") {
+        const clipboardData = new DataTransfer()
+        clipboardData.setData("text/plain", text)
+        insert = logs.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+      }
+      if (insert) logs.value = text
+      changed(logs)
+      element("apply", "button").click()
+      await wait(30)
+    }
+    if (step.paste !== "empty") await setFilters(step)
+    const rows = element("rows", "tbody")
+    const details = Array.from(rows.rows).filter(row => shown(row) &&
+      (row.hasAttribute("data-request-id") || row.hasAttribute("data-status") || row.cells.length > 1))
+      .slice(0, 6).map(row => row.dataset.requestId + "/" + row.dataset.status).sort()
+    return brief(read("total") + " 次 · " + read("rate") + " · " + (details.join(" ") || "无明细"))
+  }
+  window.addEventListener("load", async () => {
+    await wait(100)
+    const visible = rendered()
+    const renderMs = now() - begin
+    const observations = []
+    for (const action of actions) {
+      const started = now()
+      let actual
+      try { actual = await observe(action) }
+      catch (e) { actual = brief(e.message || e) }
+      observations.push({ actual, durationMs: now() - started })
+    }
+    await wait(80)
+    report({ visible, renderMs, error, observations })
+    port1.close()
+  }, { once: true })
+})()
+`;
+
+type Result = {
+  visible: boolean;
+  renderMs: number;
+  error: string;
+  observations: { actual: string; durationMs: number }[];
+};
+
+const elapsed = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
+
+export async function checkCandidate(code: AppCode, scenario: Scenario): Promise<Check[]> {
+  const start = Date.now();
+  const incomplete = (actual: string, status: Check["status"] = "fail"): Check[] => [
+    {
+      rule: "隔离预览",
+      status,
+      source: "browser",
+      actual,
+      expected: "在 4 秒内完成页面检查",
+      durationMs: Date.now() - start,
+    },
+  ];
+  const issue = structureIssue(code);
+  if (issue) return incomplete(issue);
+  if (typeof window === "undefined" || typeof document === "undefined" || !document.body)
+    return incomplete("当前环境没有浏览器", "unknown");
+
+  const steps = plan(scenario);
+  const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
+  const config = JSON.stringify({
+    id,
+    actions: steps.map((s) => s.action),
+    v2: scenario === "requests-v2",
+    input: Object.fromEntries(
+      steps.flatMap(({ action: { paste } }) => (paste ? [[paste, fixtures[paste]]] : [])),
+    ),
+  }).replace(/'/g, "&#39;");
+  const probe = `<script data-config='${config}'>${probeScript}</script>`;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("aria-hidden", "true");
+  frame.referrerPolicy = "no-referrer";
+  frame.tabIndex = -1;
+  // Blink heavily throttles timers in out-of-viewport opaque frames. Keep
+  // the candidate behind the workspace, in view but inert and noninteractive.
+  frame.style.cssText =
+    "position:fixed;left:0;top:0;z-index:-1;opacity:0.01;width:1280px;height:800px;border:0;pointer-events:none";
+  return new Promise((resolve) => {
+    let port: MessagePort | undefined;
+    const timer = window.setTimeout(() => finish(incomplete("预览超时或已中断", "unknown")), 4000);
+    function finish(checks: Check[]) {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", connect);
+      port?.close();
+      frame.remove();
+      resolve(checks);
+    }
+    function connect(event: MessageEvent) {
+      if (
+        port ||
+        event.source !== frame.contentWindow ||
+        event.origin !== "null" ||
+        event.data !== id ||
+        !event.ports[0]
+      )
+        return;
+      port = event.ports[0];
+      window.removeEventListener("message", connect);
+      port.onmessage = ({ data }: MessageEvent<Result>) => {
+        if (
+          typeof data?.visible !== "boolean" ||
+          typeof data.error !== "string" ||
+          !Array.isArray(data.observations) ||
+          data.observations.length !== steps.length ||
+          data.observations.some((o) => typeof o?.actual !== "string")
+        )
+          return finish(incomplete("未收到有效检查结果"));
+        const checks: Check[] = [
+          {
+            rule: "页面渲染",
+            source: "browser",
+            status: data.visible ? "pass" : "fail",
+            expected: "可见内容或控件",
+            actual: data.visible ? "已渲染" : "页面空白",
+            durationMs: elapsed(data.renderMs),
+          },
+          {
+            rule: "运行异常",
+            source: "browser",
+            status: data.error ? "fail" : "pass",
+            expected: "无未捕获异常",
+            actual: short(data.error) || "未发现异常",
+            durationMs: Date.now() - start,
+          },
+        ];
+        steps.forEach(({ rule, expected }, i) => {
+          const { actual, durationMs } = data.observations[i];
+          checks.push({
+            rule,
+            source: "fixture",
+            status: actual === expected ? "pass" : "fail",
+            expected,
+            actual: short(actual),
+            durationMs: elapsed(durationMs),
+          });
+        });
+        finish(checks);
+      };
+    }
+    window.addEventListener("message", connect);
+    try {
+      frame.srcdoc = documentFor(code, probe);
+      document.body.appendChild(frame);
+    } catch {
+      finish(incomplete("无法建立隔离预览"));
+    }
+  });
+}

@@ -1,0 +1,30 @@
+import type { Run } from "./types";
+import type { AppCode } from "./preview";
+
+// Project prompts, private cookies and workspace identifiers stay out of the report.
+// Export code only if the selected snapshot belongs to this exact run.
+export function report(run: Run, versionId?: string, code?: AppCode | null) {
+  const includeSource = run.state === "ready" && run.artifact && run.artifact === versionId && code;
+  const artifact = includeSource
+    ? {
+        schemaVersion: 1,
+        id: run.artifact,
+        kind: "webapp",
+        parentId: run.base,
+        runId: run.id,
+        payload: { html: code.html, css: code.css, js: code.js },
+      }
+    : null;
+  return {
+    schemaVersion: 1,
+    runId: run.id,
+    state: run.state,
+    scenario: run.scenario,
+    attempt: run.attempt,
+    artifactId: run.artifact,
+    tokens: run.tokens,
+    elapsedMs: Math.max(0, run.updated - run.created),
+    artifact,
+    checks: run.checks,
+  };
+}

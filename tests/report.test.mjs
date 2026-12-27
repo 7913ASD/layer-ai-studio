@@ -1,0 +1,49 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { report } from "../lib/report.ts";
+import { verify } from "../scripts/verify.mjs";
+
+const run = {
+  id: "run-a",
+  state: "ready",
+  scenario: "generic",
+  attempt: 2,
+  artifact: "demo",
+  base: null,
+  prompt: "private",
+  project: "never-export",
+  created: 0,
+  updated: 700,
+  tokens: 20,
+  checks: ["获取完整代码", "页面结构与资源", "页面渲染", "运行异常"].map((rule, i) => ({
+    schemaVersion: 1,
+    runId: "run-a",
+    artifactId: i ? "demo" : "first",
+    rule,
+    status: i ? "pass" : "fail",
+    attempt: i ? 2 : 1,
+    source: i < 2 ? "server" : "browser",
+    durationMs: 10,
+    evidenceRefs: [],
+  })),
+};
+const code = { html: "<button>点我</button>", css: "button{}", js: 'throw Error("must not execute")' };
+test("仅导出对应版本及检查，修复后忽略上次失败", () => {
+  const record = report(run, "demo", code);
+  assert.deepEqual(record.artifact.payload, code);
+  assert.equal(report(run, "other", code).artifact, null);
+  assert.doesNotMatch(JSON.stringify(record), /private|never-export/);
+  assert.deepEqual(verify(record), { state: "ready", passed: true, checks: 3 });
+});
+test("错误关联、缺失检查或未知观测都不能作为通过凭证", () => {
+  const record = report(run, "demo", code);
+  for (const patch of [
+    { runId: "other" },
+    { artifactId: "other" },
+    { checks: run.checks.slice(0, -1) },
+    { scenario: "requests-v2" },
+    { checks: run.checks.map((c) => ({ ...c, status: "unknown" })) },
+  ])
+    assert.throws(() => verify({ ...record, ...patch }));
+  assert.equal(verify(report({ ...run, state: "failed" })).passed, false);
+});

@@ -1,0 +1,7 @@
+[
+  {"at":"2026-01-12T10:11:05Z","service":"catalog","requestId":"F","status":200,"ms":37},
+  {"at":"2026-01-12T10:11:04Z","service":"checkout","requestId":"E","status":200,"ms":210},
+  {"at":"2026-01-12T10:11:03Z","service":"checkout","requestId":"D","status":201,"ms":125},
+  {"at":"2026-01-12T10:11:02Z","service":"checkout","requestId":"E","status":504,"ms":990},
+  {"at":"2026-01-12T10:11:01Z","service":"checkout","requestId":"D","status":503,"ms":757}
+]

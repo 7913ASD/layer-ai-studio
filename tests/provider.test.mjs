@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { generate, ProviderError } from "../lib/provider.ts";
+
+const input = { key: "mock-secret", prompt: "做一个计数器", scenario: "generic" };
+const page = {
+  title: "计数器",
+  summary: "点击按钮加一。",
+  html: '<button id="count">0</button>',
+  css: "button { color: blue }",
+  js: 'document.querySelector("button").addEventListener("click", e => e.target.textContent++)',
+};
+
+function completion(content = JSON.stringify(page), reason = "stop") {
+  return Response.json({
+    choices: [{ finish_reason: reason, message: { content } }],
+    usage: { prompt_tokens: 145, completion_tokens: 213 },
+  });
+}
+
+function checkError(code) {
+  return (error) => {
+    assert.ok(error instanceof ProviderError);
+    assert.equal(error.code, code);
+    assert.match(error.message, /[\u4e00-\u9fff]/);
+    assert.doesNotMatch(error.stack, /mock-secret|raw-response/);
+    assert.equal(error.cause, undefined);
+    return true;
+  };
+}
+
+test("一次 POST 生成完整页面，通用场景不携带示例，密钥只进入请求头", async (t) => {
+  const signal = new AbortController().signal;
+  const timeout = t.mock.method(AbortSignal, "timeout", () => signal);
+  const fetch = t.mock.method(globalThis, "fetch", async () => completion());
+  assert.deepEqual(await generate(input), { ...page, usage: { input: 145, output: 213 } });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(timeout.mock.calls[0].arguments, [50_000]);
+  const [endpoint, options] = fetch.mock.calls[0].arguments;
+  assert.equal(endpoint, "https://api.deepseek.com/chat/completions");
+  assert.equal(options.method, "POST");
+  assert.equal(options.redirect, "error");
+  assert.equal(options.signal, signal);
+  assert.equal(options.headers.Authorization, "Bearer mock-secret");
+  assert.equal(options.headers["Content-Type"], "application/json");
+  assert.doesNotMatch(options.body, /mock-secret|checkout|示例 A|data-testid/);
+  const { messages, ...config } = JSON.parse(options.body);
+  assert.deepEqual(config, {
+    model: "deepseek-flash",
+    thinking: { type: "disabled" },
+    response_format: { type: "json_object" },
+    max_tokens: 4096,
+  });
+  assert.deepEqual(
+    messages.map(({ role }) => role),
+    ["system", "user"],
+  );
+  assert.deepEqual(JSON.parse(messages[1].content), { prompt: input.prompt });
+});
+
+test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码与反馈", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => completion());
+  await generate({ ...input, prompt: "日志分析", scenario: "requests-v1" });
+  const feedback = "请修复筛选";
+  const prompt = "加去重";
+  await generate({
+    ...input,
+    prompt,
+    scenario: "requests-v2",
+    model: "model-override",
+    base: page,
+    feedback,
+  });
+  const [v1, v2] = fetch.mock.calls.map((call) => JSON.parse(call.arguments[1].body));
+  for (const body of [v1, v2]) {
+    const system = body.messages[0].content;
+    for (const id of ["logs", "apply", "service", "total", "rate", "rows"]) {
+      assert.ok(system.includes(`data-testid="${id}"`));
+    }
+    assert.match(system, /data-request-id/);
+    assert.match(system, /data-status/);
+    assert.match(system, /"service":"checkout","requestId":"A","status":503/);
+    assert.match(system, /"service":"catalog","requestId":"C","status":200/);
+    assert.doesNotMatch(system, /示例 B|"requestId":"[DE]"|\d+\.\d%|failedIds/);
+  }
+  assert.doesNotMatch(v1.messages[0].content, /data-testid="dedup"/);
+  assert.match(v2.messages[0].content, /data-testid="dedup"/);
+  assert.equal(v2.model, "model-override");
+  const { html, css, js } = page;
+  assert.deepEqual(JSON.parse(v2.messages[1].content), { prompt, base: { html, css, js }, feedback });
+});
+
+test("缺少密钥时不调用服务，HTTP 失败时不重试或转发原文", async (t) => {
+  let status;
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("raw-response", { status }),
+  );
+  await assert.rejects(generate({ ...input, key: "  " }), checkError("auth"));
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const [httpStatus, code] of [
+    [401, "auth"],
+    [403, "auth"],
+    [402, "balance"],
+    [429, "rate_limit"],
+    [408, "timeout"],
+    [504, "timeout"],
+    [503, "upstream"],
+  ]) {
+    status = httpStatus;
+    const before = fetch.mock.callCount();
+    await assert.rejects(generate(input), checkError(code));
+    assert.equal(fetch.mock.callCount(), before + 1);
+  }
+});
+
+test("拦截不完整、超长与无效响应，区分被截断的结果", async (t) => {
+  let response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  response = completion("raw-response", "length");
+  await assert.rejects(generate(input), checkError("truncated"));
+  for (response of [
+    new Response("raw-response"),
+    Response.json({ choices: [] }),
+    completion("raw-response"),
+    completion(null),
+    completion("null"),
+    completion(JSON.stringify({ ...page, html: " " })),
+    completion(JSON.stringify({ ...page, js: false })),
+    completion(JSON.stringify({ ...page, css: undefined })),
+    completion(JSON.stringify({ ...page, summary: "x".repeat(500) })),
+  ]) {
+    await assert.rejects(generate(input), checkError("invalid_output"));
+  }
+});
+
+test("网络与超时错误隐藏底层异常", async (t) => {
+  let failure;
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw failure;
+  });
+  failure = new TypeError("mock-secret");
+  await assert.rejects(generate(input), checkError("upstream"));
+  failure = new DOMException("raw-response", "TimeoutError");
+  await assert.rejects(generate(input), checkError("timeout"));
+  assert.equal(fetch.mock.callCount(), 2);
+});
