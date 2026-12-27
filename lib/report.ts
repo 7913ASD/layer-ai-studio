@@ -25,6 +25,11 @@ export function report(run: Run, versionId?: string, code?: AppCode | null) {
     tokens: run.tokens,
     elapsedMs: Math.max(0, run.updated - run.created),
     artifact,
+    recordedRules: run.checks
+      .filter(
+        (c) => c.attempt === run.attempt && c.source === "browser" && c.rule.startsWith("录制 · "),
+      )
+      .map(({ rule, expected }) => ({ rule, expected })),
     checks: run.checks,
   };
 }

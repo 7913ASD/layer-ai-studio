@@ -27,6 +27,19 @@ const run = {
     evidenceRefs: [],
   })),
 };
+test("录制验收的预期和实际结果需要一致，报告缺失用例时拒绝通过", () => {
+  const recorded = { ...run.checks.at(-1), rule: "录制 · abc", expected: "¥25", actual: "¥25" };
+  const data = report({ ...run, checks: [...run.checks, recorded] });
+  assert.equal(verify(data).passed, true);
+  for (const patch of [
+    { checks: run.checks },
+    { recordedRules: undefined },
+    { checks: [...run.checks, { ...recorded, actual: "¥40" }] },
+    { checks: [...run.checks, { ...recorded, expected: "¥40" }] },
+    { recordedRules: null },
+  ])
+    assert.throws(() => verify({ ...data, ...patch }), /录制/);
+});
 const code = { html: "<button>点我</button>", css: "button{}", js: 'throw Error("must not execute")' };
 test("仅导出对应版本及检查，修复后忽略上次失败", () => {
   const record = report(run, "demo", code);

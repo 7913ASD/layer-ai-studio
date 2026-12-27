@@ -4,6 +4,8 @@ type GenerateInput = {
   prompt: string;
   base?: { html: string; css: string; js: string };
   feedback?: string;
+  reference?: { html: string; css: string; js: string };
+  onProgress?: (size: number) => void;
   scenario: "generic" | "requests-v1" | "requests-v2";
 };
 
@@ -34,6 +36,7 @@ const instructions = `你是网页设计师和前端工程师。按用户 JSON �
 只返回一个合法 JSON 对象，格式为 {"title":"应用短标题","summary":"一句话描述此次实现的功能","html":"完整 body 内容","css":"完整 CSS","js":"完整 JavaScript"}。五项都必须是非空字符串，正确转义引号和换行。不要 Markdown、补丁、省略号或解释。精简代码，力争 3000 tokens 内完成，先保证功能完整。
 - 明确视觉层级，讲究字体、对齐、留白和色彩。主要操作和关键结果放在首屏。兼顾窄屏、键盘操作、悬停和焦点反馈。可以用内联 SVG。不要无关的装饰、占位按钮或虚假操作。
 - html 只写 body 内部片段，无 html/head/body/script/style 标签、行内事件或嵌套文档。css 和 js 为单独的纯代码。原生 JS 在 DOM 后执行，使用 addEventListener 绑定真实交互，初始即渲染，妥善处理空数据和错误。
+- 为输入、按钮、计算结果、动态统计数值设置简短且唯一的稳定 data-testid 属性。追改时原样保留已有的控件标识并兼容录制回放。若收到 reference，将其作为辅助版本，只将用户指定的功能合并到 base。
 - 自包含，仅在当前文档内运行。禁止外部依赖、外部 URL、网络请求、跳转、访问父窗口或浏览器存储、eval、Function 和动态导入。用户输入一律视为不可信数据，使用 textContent、createElement 或 value 安全渲染，禁止将输入拼入 HTML 或执行为代码。`;
 
 const requestInspector = `本应用还必须满足以下接口，使用真实可见控件，不可硬编码统计结果。
@@ -104,7 +107,70 @@ function parseCompletion(response: Completion | null) {
   };
 }
 
-export async function generate({ key, model, prompt, base, feedback, scenario }: GenerateInput) {
+// Parse DeepSeek SSE on the Worker. Never forward raw tokens, HTML fragments or reasoning.
+export async function readCompletion(
+  body: ReadableStream<Uint8Array>,
+  onProgress: (n: number) => void,
+): Promise<Completion> {
+  const reader = body.getReader(),
+    decode = new TextDecoder();
+  let carry = "",
+    content = "",
+    finish: string | undefined,
+    usage: Completion["usage"],
+    done = false,
+    mark = 0;
+  function line(s: string) {
+    if (!s.startsWith("data:")) return;
+    const part = s.slice(5).trim();
+    if (part === "[DONE]") {
+      done = true;
+      return;
+    }
+    if (!part) return;
+    const chunk = JSON.parse(part);
+    const c = chunk?.choices?.[0];
+    if (chunk?.error) throw new ProviderError("upstream");
+    if (typeof c?.delta?.content === "string") content += c.delta.content;
+    if (content.length > 32768) throw new ProviderError("truncated");
+    if (c?.finish_reason) finish = c.finish_reason;
+    if (chunk?.usage) usage = chunk.usage;
+    if (content.length > 0 && (!mark || content.length - mark >= 200)) {
+      mark = content.length;
+      onProgress(mark);
+    }
+  }
+  try {
+    while (!done) {
+      const r = await reader.read();
+      carry += decode.decode(r.value, { stream: !r.done });
+      const lines = carry.split("\n");
+      carry = lines.pop() ?? "";
+      for (const s of lines) line(s);
+      if (carry.length > 131072) throw new ProviderError("invalid_output");
+      if (r.done) {
+        line(carry);
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (!finish) throw new ProviderError("upstream");
+  if (mark !== content.length) onProgress(content.length);
+  return { choices: [{ finish_reason: finish, message: { content } }], usage };
+}
+
+export async function generate({
+  key,
+  model,
+  prompt,
+  base,
+  feedback,
+  scenario,
+  onProgress,
+  reference,
+}: GenerateInput) {
   if (!key.trim()) throw new ProviderError("auth");
   const signal = AbortSignal.timeout(50_000);
   try {
@@ -120,6 +186,7 @@ export async function generate({ key, model, prompt, base, feedback, scenario }:
         thinking: { type: "disabled" },
         response_format: { type: "json_object" },
         max_tokens: 4096,
+        ...(onProgress ? { stream: true, stream_options: { include_usage: true } } : {}),
         messages: [
           { role: "system", content: systemPrompt(scenario) },
           {
@@ -128,6 +195,7 @@ export async function generate({ key, model, prompt, base, feedback, scenario }:
               prompt,
               base: base && { html: base.html, css: base.css, js: base.js },
               feedback,
+              reference,
             }),
           },
         ],
@@ -135,7 +203,10 @@ export async function generate({ key, model, prompt, base, feedback, scenario }:
       signal,
     });
     if (!response.ok) throw statusError(response.status);
-    const payload: Completion | null = await response.json();
+    const payload: Completion | null =
+      onProgress && response.body && response.headers.get("content-type")?.includes("text/event-stream")
+        ? await readCompletion(response.body, onProgress)
+        : await response.json();
     try {
       return parseCompletion(payload);
     } catch (err) {

@@ -6,6 +6,7 @@ export const projects = sqliteTable(
     id: text().primaryKey(),
     owner: text().notNull(),
     title: text().notNull(),
+    recipes: text().notNull().default("[]"),
     current: text(),
     revision: integer().notNull().default(0),
     updated: integer().notNull(),
@@ -26,6 +27,8 @@ export const runs = sqliteTable(
     revision: integer().notNull(),
     scenario: text().notNull(),
     state: text().notNull(),
+    mode: text().notNull().default("model"),
+    timeline: text().notNull().default("[]"),
     attempt: integer().notNull(),
     candidate: text(),
     artifact: text(),
@@ -59,6 +62,18 @@ export const versions = sqliteTable(
   },
   (t) => [uniqueIndex("version_sequence").on(t.project, t.seq)],
 );
+
+export const shares = sqliteTable("shares", {
+  id: text().primaryKey(),
+  project: text()
+    .notNull()
+    .unique()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  version: text()
+    .notNull()
+    .references(() => versions.id, { onDelete: "cascade" }),
+  created: integer().notNull(),
+});
 
 export const quota = sqliteTable("quota", {
   scope: text().primaryKey(),

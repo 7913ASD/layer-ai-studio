@@ -43,7 +43,7 @@ test("一次 POST 生成完整页面，通用场景不携带示例，密钥只�
   assert.equal(options.signal, signal);
   assert.equal(options.headers.Authorization, "Bearer mock-secret");
   assert.equal(options.headers["Content-Type"], "application/json");
-  assert.doesNotMatch(options.body, /mock-secret|checkout|示例 A|data-testid/);
+  assert.doesNotMatch(options.body, /mock-secret|checkout|示例 A|data-testid="logs"/);
   const { messages, ...config } = JSON.parse(options.body);
   assert.deepEqual(config, {
     model: "deepseek-flash",

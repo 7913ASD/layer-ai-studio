@@ -316,3 +316,209 @@ test("模型限流只调用一次，重放原请求不会重新扣费", async (t
   assert.equal(failed.attempt, 1);
   assert.doesNotMatch(JSON.stringify(failed), /internal error/);
 });
+
+function recipeFor(expected = "¥25") {
+  const target = { selector: '[data-testid="plus"]', label: "加杯" };
+  return {
+    id: crypto.randomUUID(),
+    name: "减一杯后取消优惠",
+    steps: [{ kind: "click", target }],
+    assertion: { target: { selector: '[data-testid="total"]', label: "应付" }, expected },
+  };
+}
+const replayed = (recipe, value) => ({
+  rule: "录制 · " + recipe.id,
+  actual: value,
+  expected: value,
+  durationMs: 20,
+  source: "browser",
+  status: "pass",
+});
+
+test("用例跨刷新保存，手动版本缺失或伪报预期时保留旧版本且绝不调用修复", async (t) => {
+  const { api, publish, check, fetch, env, path } = await setup(t);
+  const v1 = await publish();
+  const recipe = recipeFor();
+  await visitor(env)(path + "/recipes", { revision: 1, recipes: [recipe] }, 404);
+  await api("/recipes", { revision: 1, recipes: [recipe, recipe] }, 400);
+  await api("/recipes", { revision: 1, recipes: [recipe] });
+  await api("/recipes", { revision: 1, recipes: [] }, 409);
+  const d = await api();
+  assert.deepEqual(d.recipes, [recipe]);
+  const edit = () =>
+    api("/runs", {
+      ...draft(2, v1.artifact),
+      mode: "manual",
+      code: { ...v1.code, css: "main{color:red}" },
+    });
+  const first = await edit();
+  assert.deepEqual(first.recipes, d.recipes);
+  await api("/recipes", { revision: 2, recipes: [] }, 409);
+  await check(first, passes, 400);
+  const refused = await check(first, [...passes, replayed(recipe, "¥15")]);
+  assert.equal(refused.state, "failed");
+  assert.equal(refused.checks.at(-1).expected, "¥25");
+  assert.equal(refused.checks.at(-1).status, "fail");
+  assert.equal((await api()).project.current, v1.artifact);
+  const second = await edit();
+  const saved = await check(second, [...passes, replayed(recipe, "¥25")]);
+  assert.equal(saved.state, "ready");
+  assert.equal(saved.tokens, 0);
+  assert.equal((await api()).code.css, "main{color:red}");
+  assert.equal(saved.timeline.at(-1).label, "版本已保存");
+  assert.equal(fetch.mock.callCount(), 1);
+});
+test("关联用例失败可触发一次模型修复，不向模型发送录制输入及预期文本", async (t) => {
+  const { api, publish, check, requests } = await setup(t);
+  const v1 = await publish();
+  const rec = recipeFor("private-expected");
+  rec.steps = [{ kind: "input", target: rec.assertion.target, value: "private-field" }];
+  await api("/recipes", { revision: 1, recipes: [rec] });
+  const run = await api("/runs", draft(2, v1.artifact));
+  const retry = await check(run, [...passes, replayed(rec, "private-observed")]);
+  assert.equal(retry.attempt, 2);
+  assert.doesNotMatch(JSON.stringify(requests), /private-/);
+  const ok = await check(retry, [...passes, replayed(rec, "private-expected")]);
+  assert.equal(ok.state, "ready");
+  assert.equal(ok.checks.filter((c) => c.rule === "录制 · " + rec.id).length, 2);
+});
+test("双方案复用同一请求，原子占用两次，只有选中的 B 写入历史", async (t) => {
+  const { api, fetch, requests, DB } = await setup(t);
+  const params = { ...draft(), mode: "race" };
+  const run = await api("/runs", params);
+  const [a, b] = run.choices;
+  assert.equal((await api("/runs", params)).id, run.id);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.notEqual(requests[0].prompt, requests[1].prompt);
+  assert.equal(run.tokens, 30);
+  assert.equal((await api()).versions.length, 0);
+  assert.deepEqual(
+    DB.prepare("SELECT used FROM quota")
+      .all()
+      .results.map((x) => x.used),
+    [2, 2, 2],
+  );
+  const path = "/runs/" + run.id + "/checks";
+  await api(path, { artifactId: crypto.randomUUID(), checks: passes }, 409);
+  const chosen = await api(path, { artifactId: b.id, checks: passes });
+  assert.equal(chosen.state, "ready");
+  assert.equal(chosen.artifact, b.id);
+  assert.equal(chosen.choices, undefined);
+  await api(path, { artifactId: a.id, checks: passes });
+  const d = await api();
+  assert.equal(d.versions.length, 1);
+  assert.deepEqual(d.code, b.code);
+});
+test("双方案在剩一次预算时不会发起任何调用，单次仍然可用", async (t) => {
+  const { api, fetch, publish } = await setup(t, { LAYER_TOTAL_LIMIT: "1" });
+  const r = await api("/runs", { ...draft(), mode: "race" });
+  assert.equal(r.state, "failed");
+  assert.equal(fetch.mock.callCount(), 0);
+  await publish();
+  assert.equal(fetch.mock.callCount(), 1);
+});
+test("双方案允许一个失败，用户可放弃，不覆盖原版本或隐式消费第三次", async (t) => {
+  const { api, publish, fetch } = await setup(t);
+  const v = await publish();
+  fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 429 }));
+  const race = await api("/runs", { ...draft(1, v.artifact), mode: "race" });
+  assert.ok(race.choices[0].error);
+  assert.ok(race.choices[1].code);
+  const dropped = await api("/runs/" + race.id + "/checks", { cancel: true });
+  assert.equal(dropped.state, "failed");
+  assert.equal((await api()).project.current, v.artifact);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+test("两类修复都保留合并参考，并且不会把参考版写入最终产物", async (t) => {
+  for (const type of ["browser", "truncated"]) {
+    const { api, publish, check, requests, fetch } = await setup(t);
+    const one = await publish(),
+      two = await publish(1, one.artifact);
+    if (type === "truncated")
+      fetch.mock.mockImplementationOnce(async () =>
+        Response.json({ choices: [{ finish_reason: "length" }] }),
+      );
+    let r = await api("/runs", { ...draft(2, two.artifact), mode: "merge", referenceId: one.artifact });
+    if (type === "browser") r = await check(r, failure);
+    assert.equal(r.attempt, 2);
+    assert.deepEqual(requests.at(-1).reference, one.code);
+    assert.equal((await check(r)).state, "ready");
+    assert.deepEqual((await api()).code, r.code);
+    fetch.mock.restore();
+  }
+});
+test("参考版只能来自同项目，合并保留当前版本为父节点", async (t) => {
+  const { api, publish, check, requests } = await setup(t);
+  const one = await publish(),
+    two = await publish(1, one.artifact);
+  const merge = { ...draft(2, two.artifact), mode: "merge", referenceId: one.artifact };
+  await api("/runs", { ...merge, referenceId: crypto.randomUUID() }, 404);
+  const r = await api("/runs", merge);
+  assert.deepEqual(requests[2].base, two.code);
+  assert.deepEqual(requests[2].reference, one.code);
+  await check(r);
+  assert.equal((await api()).versions[0].parent, two.artifact);
+});
+test("流式模型输出只展示字符数和阶段，完整解析后才传送候选，事件可回读", async (t) => {
+  const { env, fetch } = await setup(t);
+  const cookie = "layer_sid=" + "a".repeat(64);
+  const headers = {
+    cookie,
+    origin,
+    accept: "application/x-ndjson",
+    "content-type": "application/json",
+  };
+  const post = async (path, body) =>
+    serve(
+      new Request(origin + "/api/projects" + path, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+  const project = await (await post("", { title: "流式" })).json();
+  const content = JSON.stringify({
+    title: "中文",
+    summary: "摘要",
+    html: "<main>示例</main>",
+    css: "body{}",
+    js: "void 0",
+  });
+  const chunks = [content.slice(0, 10), content.slice(10)].map((part) => ({
+    choices: [{ delta: { content: part, reasoning_content: "never-forward" } }],
+  }));
+  chunks.push({
+    choices: [{ delta: {}, finish_reason: "stop" }],
+    usage: { prompt_tokens: 13, completion_tokens: 21 },
+  });
+  const source =
+    chunks.map((c) => "data: " + JSON.stringify(c) + "\r\n\r\n").join("") + "data: [DONE]\n";
+  const bytes = new TextEncoder().encode(source);
+  fetch.mock.mockImplementationOnce(async (_url, init) => {
+    assert.equal(JSON.parse(init.body).stream, true);
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          for (let i = 0; i < bytes.length; i += 5) c.enqueue(bytes.slice(i, i + 5));
+          c.close();
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  const response = await post("/" + project.id + "/runs", draft());
+  assert.match(response.headers.get("content-type"), /ndjson/);
+  const stream = await response.text();
+  assert.doesNotMatch(stream, /never-forward|synthetic/);
+  const frames = stream
+    .trim()
+    .split("\n")
+    .map((x) => JSON.parse(x));
+  assert.ok(frames.some((x) => x.event?.key === "model"));
+  const last = frames.pop().result;
+  assert.equal(last.tokens, 34);
+  assert.equal(last.code.html, "<main>示例</main>");
+  assert.ok(last.timeline.some((e) => e.label === "结构检查通过"));
+  assert.doesNotMatch(JSON.stringify(frames), /<main>/);
+});

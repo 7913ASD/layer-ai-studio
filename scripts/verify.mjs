@@ -49,6 +49,25 @@ export function verify(record) {
   if (new Set(ids.values()).size !== ids.size) throw Error("不同尝试重复使用候选");
   if (state !== "ready") return { state, passed: false };
   const last = checks.filter((c) => c.attempt === attempt);
+  const recorded = record.recordedRules === undefined ? [] : record.recordedRules;
+  const observed = last.filter((c) => c.source === "browser" && c.rule.startsWith("录制 · "));
+  if (
+    !Array.isArray(recorded) ||
+    recorded.length > 5 ||
+    recorded.length !== observed.length ||
+    recorded.some(
+      (r) =>
+        typeof r?.rule !== "string" ||
+        !r.rule.startsWith("录制 · ") ||
+        typeof r.expected !== "string" ||
+        !r.expected.trim() ||
+        !observed.some(
+          (c) => c.rule === r.rule && c.expected === r.expected && c.actual === r.expected,
+        ),
+    ) ||
+    new Set(recorded.map((r) => r.rule)).size !== recorded.length
+  )
+    throw Error("录制用例缺失或结果不匹配");
   const required = [
     { source: "server", rule: "页面结构与资源" },
     { source: "browser", rule: "页面渲染" },

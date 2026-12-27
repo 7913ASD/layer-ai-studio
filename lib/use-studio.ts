@@ -1,7 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Detail, Project, Run, Scenario, Version } from "./types";
-import { checkCandidate, type AppCode } from "./preview";
+import { checkCandidate, type AppCode, type Check } from "./preview";
+import { replayRecipe, type Recipe } from "./studio-bridge";
+import { consumeStream, type Emit } from "./live-response";
+import type { Choice, Trace } from "./types";
+export type RaceCandidate = Choice & { observed: Check[] };
+export type RaceDecision = { options: RaceCandidate[]; choose: (id: string | null) => void };
+type GenOptions = {
+  mode?: "manual" | "model" | "race" | "merge";
+  code?: AppCode;
+  referenceId?: string;
+};
+export const MAX_REPLAYS = 5;
 
 export const suggested = [
   {
@@ -24,6 +35,11 @@ export const followUp =
   "增加请求去重开关。先筛选服务，再按 service 和 requestId 分组，取 at 时间最新的一条。保留原来的粘贴和筛选功能。";
 type Phase =
   | "正在创建项目"
+  | "正在准备双方案"
+  | "等待选择方案"
+  | "正在回放验收"
+  | "正在应用编辑"
+  | "正在保存用例"
   | "正在编写代码"
   | "正在运行检查"
   | "正在验证版本"
@@ -45,12 +61,20 @@ export async function api<T>(path: string, body?: unknown, method?: string): Pro
 }
 // Retry only a dropped transport. The server binds the original requestId
 // to a single run. Never retry a model error or create a second requestId.
-async function startRun(path: string, body: unknown) {
+async function liveRun(path: string, body: unknown, onTrace: Emit): Promise<Run> {
+  const res = await fetch("/api/projects" + path, {
+    method: "POST",
+    headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return consumeStream<Run>(res, onTrace);
+}
+async function startRun(path: string, body: unknown, onTrace: Emit) {
   try {
-    return await api<Run>(path, body);
+    return await liveRun(path, body, onTrace);
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
-    return api<Run>(path, body);
+    return liveRun(path, body, onTrace);
   }
 }
 const message = (e: unknown) =>
@@ -70,10 +94,18 @@ export function useStudio() {
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState("");
   const [checking, setChecking] = useState<Run | null>(null);
+  const [shared, setShared] = useState("");
+  const [events, setEvents] = useState<Trace[]>([]);
+  const [race, setRace] = useState<RaceDecision | null>(null);
+  const chooseRef = useRef<((id: string | null) => void) | null>(null);
   const busy = useRef(false);
   const epoch = useRef(0);
   const previewEpoch = useRef(0);
   const mounted = useRef(true);
+  const add = useCallback((job: number, item: Trace) => {
+    if (job !== epoch.current) return;
+    setEvents((old) => [...old.filter((e) => !item.key || item.key !== e.key), item].slice(-32));
+  }, []);
   const firstVisit = useRef<Promise<void> | null>(null);
   const list = useCallback(async () => {
     const d = await api<{ projects: Project[] }>("");
@@ -88,7 +120,56 @@ export function useStudio() {
     async (id: string, run: Run, job: number) => {
       let r = run;
       const path = "/" + id + "/runs/" + run.id;
-      const until = Date.now() + 125000;
+      const until = Date.now() + (r.mode === "race" ? 605000 : 125000);
+      const event = (e: Trace) => add(job, e);
+      const mark = (label: string, note?: string, key?: string) =>
+        event({ at: Date.now(), label, note, key });
+      const assess = async (code: AppCode, prefix = "") => {
+        mark(prefix + "启动隔离检查");
+        let checks = await checkCandidate(code, r.scenario);
+        if (checks.some((c) => c.status === "unknown") && job === epoch.current) {
+          if (document.hidden)
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                document.removeEventListener("visibilitychange", done);
+                clearTimeout(timer);
+                resolve();
+              };
+              const timer = setTimeout(done, 18000);
+              document.addEventListener("visibilitychange", done);
+            });
+          checks = await checkCandidate(code, r.scenario);
+        }
+        if (checks.every((c) => c.status === "pass")) {
+          for (const recipe of r.recipes ?? []) {
+            if (job !== epoch.current) break;
+            setPhase("正在回放验收");
+            const key = prefix + recipe.id;
+            const check = await replayRecipe(code, recipe, {
+              onStep: (i) =>
+                mark(
+                  prefix + recipe.name,
+                  "步骤 " + Math.min(i + 1, recipe.steps.length) + " / " + recipe.steps.length,
+                  key,
+                ),
+            });
+            event({
+              key,
+              at: Date.now(),
+              label: prefix + recipe.name,
+              note:
+                check.status === "pass" ? "通过" : check.status === "unknown" ? "未确认" : "不符合预期",
+              failed: check.status !== "pass",
+            });
+            checks.push(check);
+          }
+        }
+        mark(
+          prefix + "预览检查完成",
+          checks.filter((c) => c.status === "pass").length + " / " + checks.length + " 通过",
+        );
+        return checks;
+      };
       while (job === epoch.current && Date.now() < until) {
         if (r.state === "generating") {
           setPhase(r.attempt === 2 ? "正在修复问题" : "正在编写代码");
@@ -100,35 +181,51 @@ export function useStudio() {
         if (r.state !== "checking" || !r.code) break;
         setChecking(r);
         setPhase("正在运行检查");
-        let checks = await checkCandidate(r.code, r.scenario);
-        if (checks.some((c) => c.status === "unknown") && job === epoch.current) {
-          if (document.hidden)
-            await new Promise<void>((resolve) => {
-              const done = () => {
-                if (!document.hidden) {
-                  document.removeEventListener("visibilitychange", done);
-                  resolve();
-                }
-              };
-              document.addEventListener("visibilitychange", done);
-              setTimeout(() => {
-                document.removeEventListener("visibilitychange", done);
-                resolve();
-              }, 20000);
-            });
-          checks = await checkCandidate(r.code, r.scenario);
-        }
+        let checks: Check[],
+          artifactId = r.artifact;
+        if (r.choices) {
+          const options: RaceCandidate[] = [];
+          for (const choice of r.choices) {
+            if (job !== epoch.current) return;
+            const observed = choice.code
+              ? await assess(choice.code, choice.label.slice(0, 1) + " · ")
+              : [];
+            options.push({ ...choice, observed });
+          }
+          if (job !== epoch.current) return;
+          setPhase("等待选择方案");
+          const picked = await new Promise<string | null>((resolve) => {
+            const choose = (value: string | null) => {
+              clearTimeout(timer);
+              resolve(value);
+            };
+            const timer = setTimeout(() => choose(null), 540000);
+            chooseRef.current = choose;
+            setRace({ options, choose });
+          });
+          chooseRef.current = null;
+          if (job !== epoch.current) return;
+          setRace(null);
+          const choice = options.find((o) => o.id === picked);
+          if (!choice) {
+            r = await liveRun(path + "/checks", { cancel: true }, event);
+            break;
+          }
+          artifactId = choice.id;
+          checks = choice.observed;
+        } else checks = await assess(r.code);
         if (job !== epoch.current) return;
         const unknown = checks.some((c) => c.status === "unknown");
+        const mayRepair = r.attempt === 1 && r.mode !== "manual" && r.mode !== "race";
         setPhase(
           unknown
             ? "正在验证版本"
-            : checks.some((c) => c.status !== "pass") && r.attempt === 1
+            : checks.some((c) => c.status !== "pass") && mayRepair
               ? "正在修复问题"
               : "正在保存版本",
         );
         try {
-          r = await api<Run>(path + "/checks", { artifactId: r.artifact, checks });
+          r = await liveRun(path + "/checks", { artifactId, checks }, event);
         } catch (e) {
           if (!(e instanceof TypeError)) throw e;
           r = await api<Run>(path);
@@ -138,14 +235,22 @@ export function useStudio() {
       if (r.state === "generating" || r.state === "checking")
         throw Error("暂时无法确认生成状态，刷新页面可继续查看。");
       await current(id, job);
-      if (job === epoch.current && r.state === "failed") setFailed(r.prompt);
+      if (
+        job === epoch.current &&
+        r.state === "failed" &&
+        r.mode !== "manual" &&
+        r.mode !== "race" &&
+        r.mode !== "merge"
+      )
+        setFailed(r.prompt);
     },
-    [current],
+    [add, current],
   );
   const complete = useCallback((job: number) => {
     if (job !== epoch.current) return;
     busy.current = false;
     setPhase("");
+    setRace(null);
     setChecking(null);
     setPending("");
     setOpening(false);
@@ -154,6 +259,11 @@ export function useStudio() {
     async (id: string, changeUrl = true) => {
       if (changeUrl && busy.current) return;
       const job = ++epoch.current;
+      chooseRef.current?.(null);
+      chooseRef.current = null;
+      setRace(null);
+      setEvents([]);
+      setShared("");
       previewEpoch.current++;
       if (changeUrl) history.pushState(null, "", id ? "#p/" + id : location.pathname);
       setSelected(null);
@@ -166,6 +276,10 @@ export function useStudio() {
       setOpening(!!id);
       busy.current = !!id;
       try {
+        if (!changeUrl && /^#s\/[a-f0-9-]{36}$/.test(location.hash)) {
+          setShared(location.hash.slice(3));
+          return;
+        }
         if (!id) {
           firstVisit.current = list().finally(() => {
             firstVisit.current = null;
@@ -178,8 +292,15 @@ export function useStudio() {
         setOpening(false);
         const last = d.runs.at(-1);
         if (last && (last.state === "checking" || last.state === "generating")) {
+          setEvents(last.timeline || []);
           await runChecks(id, last, job);
-        } else if (last?.state === "failed") setFailed(last.prompt);
+        } else if (
+          last?.state === "failed" &&
+          last.mode !== "manual" &&
+          last.mode !== "race" &&
+          last.mode !== "merge"
+        )
+          setFailed(last.prompt);
       } catch (e) {
         if (job === epoch.current) setError(message(e));
       } finally {
@@ -200,15 +321,17 @@ export function useStudio() {
     return () => {
       mounted.current = false;
       generation.current++;
+      chooseRef.current?.(null);
       clearTimeout(timer);
       window.removeEventListener("popstate", load);
     };
   }, [navigate]);
-  const submit = async (prompt: string, scenario: Scenario = "generic") => {
+  const submit = async (prompt: string, scenario: Scenario = "generic", options: GenOptions = {}) => {
     if (!prompt.trim() || busy.current || selected) return;
     busy.current = true;
     const job = ++epoch.current;
     setPending(prompt);
+    setEvents([]);
     setFailed("");
     setError("");
     let p = detail?.project;
@@ -223,14 +346,25 @@ export function useStudio() {
         history.pushState(null, "", "#p/" + p.id);
         setDetail({ project: p, versions: [], runs: [], code: null });
       }
-      setPhase("正在编写代码");
-      const r = await startRun("/" + p.id + "/runs", {
-        requestId: crypto.randomUUID(),
-        baseVersionId: p.current,
-        revision: p.revision,
-        prompt,
-        scenario,
-      });
+      setPhase(
+        options.mode === "manual"
+          ? "正在应用编辑"
+          : options.mode === "race"
+            ? "正在准备双方案"
+            : "正在编写代码",
+      );
+      const r = await startRun(
+        "/" + p.id + "/runs",
+        {
+          requestId: crypto.randomUUID(),
+          baseVersionId: p.current,
+          revision: p.revision,
+          prompt,
+          scenario,
+          ...options,
+        },
+        (e) => add(job, e),
+      );
       if (job === epoch.current) await runChecks(p.id, r, job);
     } catch (e) {
       if (job !== epoch.current) return;
@@ -249,7 +383,13 @@ export function useStudio() {
         } catch {
           if (job === epoch.current) setError("连接已中断，刷新页面可查看本轮结果。");
         }
-      } else if (last?.state === "failed") setFailed(last.prompt);
+      } else if (
+        last?.state === "failed" &&
+        last.mode !== "manual" &&
+        last.mode !== "race" &&
+        last.mode !== "merge"
+      )
+        setFailed(last.prompt);
       else if (!d) setError("连接已中断。请先刷新查看结果，避免重复发送。");
     } finally {
       complete(job);
@@ -292,6 +432,34 @@ export function useStudio() {
       complete(job);
     }
   };
+  const saveRecipes = async (recipes: Recipe[]) => {
+    if (!detail || selected || busy.current) throw Error("当前版本暂不可编辑。");
+    busy.current = true;
+    setPhase("正在保存用例");
+    setEvents([]);
+    const job = epoch.current;
+    try {
+      const result = await api<{ recipes: Recipe[]; revision: number }>(
+        "/" + detail.project.id + "/recipes",
+        { recipes, revision: detail.project.revision },
+      );
+      if (job === epoch.current)
+        setDetail((old) =>
+          old
+            ? {
+                ...old,
+                project: { ...old.project, revision: result.revision },
+                recipes: result.recipes,
+              }
+            : old,
+        );
+    } finally {
+      if (job === epoch.current) {
+        busy.current = false;
+        setPhase("");
+      }
+    }
+  };
   const discard = async (id: string) => {
     if (!confirm("删除项目会清除它的所有版本和对话，确定删除吗？")) return;
     try {
@@ -303,7 +471,14 @@ export function useStudio() {
   };
   return {
     projects,
+    ensureSession: async () => {
+      await firstVisit.current?.catch(() => {});
+    },
     detail,
+    saveRecipes,
+    events,
+    race,
+    shared,
     phase,
     error,
     selected,

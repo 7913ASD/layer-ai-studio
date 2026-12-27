@@ -1,0 +1,402 @@
+.waitTrace {
+  width: min(100%, 350px);
+  text-align: left;
+}
+.waiting {
+  overflow: auto;
+  justify-content: safe center;
+}
+@media (max-width: 560px) {
+  .home .actions > .jumpGallery {
+    display: none;
+  }
+}
+.runTrace {
+  display: grid;
+  gap: 0;
+  list-style: none;
+  margin: 14px 0 4px;
+  padding: 0;
+}
+.runTrace li {
+  position: relative;
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding-bottom: 13px;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.runTrace li:not(:last-child):before {
+  position: absolute;
+  content: "";
+  left: 7px;
+  width: 1px;
+  top: 20px;
+  height: calc(100% - 18px);
+  background: var(--line);
+}
+.runTrace li > svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  flex-shrink: 0;
+  color: var(--green);
+}
+.runTrace .traceError > svg {
+  color: #c44432;
+}
+.runTrace .traceLive > svg {
+  color: var(--blue);
+}
+.runTrace small {
+  display: block;
+  font-size: 13px;
+}
+.runTrace time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.runDrawer {
+  padding-top: 8px;
+}
+.runDrawer summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.runDrawer summary::-webkit-details-marker {
+  display: none;
+}
+.runDrawer summary svg {
+  width: 14px;
+}
+.runDrawer[open] summary svg {
+  transform: rotate(90deg);
+}
+.runDrawer summary:hover {
+  color: var(--blue);
+}
+button.raceToggle {
+  color: #545e74;
+  min-height: 32px;
+  padding: 3px 9px;
+  font-size: 13px;
+  gap: 5px;
+  border-radius: 9px;
+  background: var(--light);
+}
+button.raceToggle[aria-pressed="true"] {
+  background: #e7edff;
+  color: #264bed;
+}
+button.raceToggle svg,
+.mergeNotice svg {
+  width: 15px;
+  height: 15px;
+}
+.composerFlag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  background: var(--pale);
+  color: #3252ce;
+  padding: 6px 10px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.mergeNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio .actions button.publishBtn {
+  min-height: 35px;
+  border-radius: 9px;
+  font-size: 14px;
+  padding: 0 14px;
+}
+.studio .actions {
+  gap: 7px;
+}
+.studio .actions button {
+  flex-shrink: 0;
+}
+.studio .bar {
+  height: auto;
+  min-height: 58px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 15px;
+}
+.work .tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.work .tools button {
+  font-size: 14px;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: #465166;
+}
+.work .tools button[aria-pressed="true"] {
+  color: #2846d6;
+  background: #e6ecff;
+}
+.work .tools button:hover:enabled {
+  background: var(--light);
+}
+.work .tools button svg {
+  width: 17px;
+  height: 17px;
+}
+.studio .title {
+  min-width: 0;
+}
+.previewNote {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.raceDialog {
+  width: min(96vw, 1600px);
+  max-width: 96vw;
+  max-height: 96dvh;
+  border: 1px solid #e6e8ef;
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--light);
+  margin: auto;
+  padding: 0;
+}
+.raceShell {
+  height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.raceHead,
+.raceInfo,
+.raceBottom,
+.raceHead h2,
+.raceButtons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.raceHead h2 {
+  justify-content: flex-start;
+}
+.raceHead h2 svg {
+  color: var(--blue);
+}
+.raceHead p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.raceGrid {
+  min-height: 0;
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  overflow: auto;
+}
+.racePane {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 13px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.raceInfo small {
+  display: block;
+}
+.racePane iframe,
+.raceFailed {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.raceFailed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.raceBottom {
+  font-size: 14px;
+}
+.raceBottom .primary {
+  min-height: 37px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.raceDiff {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  background: white;
+  border-radius: 12px;
+}
+.racePane[hidden] {
+  display: none;
+}
+.small .model {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.small .composerFoot {
+  gap: 5px;
+}
+.composerFoot .send {
+  margin-left: auto;
+}
+.large .composerFoot {
+  gap: 16px;
+}
+@media (max-width: 1120px) and (min-width: 861px), (max-width: 700px) {
+  .studio .bar {
+    padding: 7px 10px;
+    gap: 3px;
+  }
+  .studio .tools button {
+    padding: 7px 8px;
+  }
+  .studio .tools .toolLabel {
+    display: none;
+  }
+  .studio .bar .tabs button {
+    padding: 6px 9px;
+  }
+  .studio .actions button {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 860px) {
+  .studio .actions button.publishBtn {
+    padding: 0 10px;
+  }
+  .studio .actions {
+    gap: 3px;
+  }
+  .studio header {
+    gap: 5px;
+  }
+  .studio .bar {
+    min-height: 52px;
+  }
+}
+@media (max-width: 680px) {
+  .raceGrid {
+    flex-direction: column;
+  }
+  .racePane {
+    flex: 1 0 70dvh;
+  }
+  .raceHead p {
+    font-size: 13px;
+  }
+  .raceShell {
+    padding: 12px;
+  }
+  .raceBottom {
+    gap: 3px;
+  }
+  .large .composerFoot {
+    gap: 7px;
+  }
+  .large .model {
+    font-size: 12px;
+  }
+  .large .send {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 510px) {
+  .studio .bar .tools {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: space-evenly;
+    padding-top: 3px;
+  }
+  .studio .bar .tools button {
+    font-size: 13px;
+    padding: 5px 8px;
+  }
+  .studio .bar .tools .toolLabel {
+    display: inline;
+  }
+  .studio .bar .tabs button {
+    padding: 6px 9px;
+  }
+  .studio .bar .right button {
+    width: 30px;
+  }
+  .large .model .fullModel {
+    display: none;
+  }
+  .large .composerFoot {
+    gap: 6px;
+  }
+  .large .composerFoot .raceToggle {
+    padding: 3px 7px;
+    font-size: 12px;
+  }
+  .studio .projectHeading {
+    gap: 5px;
+    overflow: hidden;
+  }
+  .studio .projectHeading .slash {
+    display: none;
+  }
+  .studio header {
+    padding: 0 9px;
+  }
+  .studio .title {
+    flex: 1;
+  }
+  .studio .vtag {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 360px) {
+  .small .model .fullModel,
+  .large .model .modelDot {
+    display: none;
+  }
+  .large .model {
+    font-size: 11px;
+  }
+  .large .composerFoot .send svg {
+    display: none;
+  }
+  .small .composerFoot {
+    gap: 3px;
+  }
+  .studio .tools .recordCount {
+    display: none;
+  }
+}

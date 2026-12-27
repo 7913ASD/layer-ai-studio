@@ -23,7 +23,22 @@ export type Finding = Check & {
   runId: string;
   evidenceRefs: string[];
 };
+export type Trace = { at: number; label: string; note?: string; key?: string; failed?: boolean };
+export type Choice = {
+  id: string;
+  label: string;
+  title: string;
+  summary: string;
+  code?: AppCode;
+  tokens: number;
+  ms: number;
+  error?: string;
+};
 export type Run = {
+  mode?: "model" | "manual" | "race" | "merge" | "remix";
+  timeline?: Trace[];
+  choices?: Choice[];
+  recipes?: import("./studio-bridge").Recipe[];
   id: string;
   project: string;
   prompt: string;
@@ -40,4 +55,10 @@ export type Run = {
   scenario: Scenario;
   code?: AppCode;
 };
-export type Detail = { project: Project; versions: Version[]; runs: Run[]; code: AppCode | null };
+export type Detail = {
+  recipes?: import("./studio-bridge").Recipe[];
+  project: Project;
+  versions: Version[];
+  runs: Run[];
+  code: AppCode | null;
+};

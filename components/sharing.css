@@ -1,0 +1,337 @@
+.showcaseItems {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.showcaseCard {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  background: white;
+  box-shadow: 0 4px 12px -6px #36426613;
+  gap: 0;
+  text-align: left;
+  white-space: normal;
+}
+.showcaseCard:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 9px 21px -10px #394a953b;
+  border-color: #abbbf3;
+}
+.showcaseArt {
+  flex: none;
+  width: 31%;
+  align-self: stretch;
+  min-height: 106px;
+  background: center / 90% 90% no-repeat #f8a17b;
+}
+.showcaseArt.inspector {
+  background-color: #bfebe4;
+}
+.showcaseArt.garden {
+  background-color: #e5e1ff;
+}
+.showcaseInfo {
+  flex: 1;
+  padding: 12px 0 12px 12px;
+}
+.showcaseInfo strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+}
+.showcaseInfo small {
+  display: block;
+  margin-top: 5px;
+}
+.showcaseCard .lucide {
+  color: var(--muted);
+  margin: 0 8px 0 2px;
+  flex: none;
+  width: 16px;
+}
+.showcaseCard:hover .lucide {
+  color: var(--blue);
+}
+dialog.sampleDialog {
+  width: min(960px, 94vw);
+  max-height: 94dvh;
+}
+.sampleDialog .modalContent {
+  display: flex;
+  flex-direction: column;
+  height: min(800px, 94dvh);
+}
+.sampleDialog iframe,
+.sharedPage iframe {
+  border: 0;
+  min-height: 0;
+  width: 100%;
+  flex: 1;
+  background: white;
+}
+.sampleDialog iframe {
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.sampleFoot,
+.shareSummary,
+.shareState,
+.shareButtons,
+.shareLink,
+.shareVisit,
+.shareNotice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sampleFoot {
+  margin-top: 18px;
+  justify-content: space-between;
+}
+.shareSummary {
+  justify-content: space-between;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--light);
+  font-size: 15px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.shareSummary strong {
+  color: var(--blue);
+  font-size: 14px;
+  flex: none;
+}
+.shareState {
+  color: var(--muted);
+  margin-top: 16px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.shareState.enabled {
+  color: var(--green);
+}
+.shareButtons {
+  flex-wrap: wrap;
+}
+.sharePublish {
+  flex: 1;
+}
+.shareRevoke {
+  color: #af3939;
+  margin-left: -10px;
+}
+.shareRevoke:hover:enabled {
+  color: #a32f2f;
+  background: #fff4f1;
+}
+.shareLink {
+  padding: 7px 14px 7px 5px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-bottom: 15px;
+}
+.shareLink > div {
+  flex: 1;
+  min-width: 0;
+}
+.shareLink figure {
+  text-align: center;
+}
+.shareLink canvas {
+  display: block;
+  /* The QR renderer sets inline dimensions for the high-DPI bitmap. */
+  max-width: 144px;
+  max-height: 144px;
+}
+.shareLink figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  margin: -3px 0 4px;
+}
+.shareLink input {
+  width: 100%;
+  font-size: 13px;
+  padding: 9px;
+  border-radius: 8px;
+  margin-bottom: 11px;
+  background: var(--light);
+  color: #485168;
+}
+.shareVisit {
+  gap: 5px;
+  font-size: 14px;
+  color: var(--blue);
+}
+.shareVisit:hover {
+  text-decoration: underline;
+}
+.shareVisit svg {
+  width: 15px;
+}
+.shareError {
+  color: #b23434;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+.remix {
+  text-align: right;
+}
+.sharedPage {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.sharedPage header {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 2fr) 1fr;
+  gap: 15px;
+  height: auto;
+  padding: 12px 3vw;
+  background: white;
+}
+.sharedPage .brand {
+  justify-self: start;
+  font-size: 23px;
+}
+.sharedPage h1 {
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shareNotice {
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 8px;
+  color: #42527c;
+  background: var(--pale);
+  font-size: 13px;
+  text-align: center;
+}
+.shareNotice .lucide {
+  flex: none;
+  width: 16px;
+}
+.shareEmpty {
+  display: grid;
+  flex: 1;
+  gap: 12px;
+  place-content: center;
+  justify-items: center;
+  color: var(--muted);
+  background: var(--light);
+  padding: 16px;
+  text-align: center;
+}
+.shareEmpty h2 {
+  color: var(--ink);
+}
+.shareEmpty .lucide {
+  width: 36px;
+  height: 36px;
+  color: var(--blue);
+}
+@media (max-width: 770px) {
+  .showcaseItems {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .showcaseArt {
+    width: 105px;
+    min-height: 80px;
+  }
+  .showcaseCard {
+    border-radius: 12px;
+  }
+  .showcaseInfo {
+    padding-left: 12px;
+  }
+  .showcaseInfo strong {
+    font-size: 15px;
+  }
+  .showcaseCard .lucide {
+    margin: 0 10px 0 4px;
+  }
+  .sharedPage header {
+    grid-template-columns: auto 1fr;
+    padding: 10px 4%;
+    gap: 6px;
+  }
+  .sharedPage h1 {
+    grid-column: 1/-1;
+    grid-row: 2;
+    font-size: 15px;
+  }
+  .sharedPage .brand {
+    font-size: 20px;
+    gap: 5px;
+  }
+  .sharedPage .brand svg {
+    width: 26px;
+  }
+  .shareNotice {
+    font-size: 12px;
+  }
+  .sharedPage .primary {
+    font-size: 13px;
+    gap: 6px;
+    padding: 0 10px;
+    min-height: 39px;
+  }
+  .sampleDialog .modalContent {
+    padding: 10px;
+  }
+  .sampleDialog .modalTop {
+    margin: 0 0 8px 4px;
+  }
+  .sampleFoot {
+    margin: 10px 0 0;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sampleFoot small {
+    text-align: center;
+    font-size: 12px;
+  }
+  .sampleFoot .remix,
+  .sampleFoot button {
+    width: 100%;
+  }
+}
+@media (max-width: 475px) {
+  .shareDialog .modalContent {
+    padding: 14px 16px 20px;
+  }
+  .shareLink {
+    flex-direction: column;
+    padding: 4px 12px 12px;
+    gap: 5px;
+  }
+  .shareLink > div {
+    width: 100%;
+  }
+  .shareLink input {
+    font-size: 16px;
+  }
+  .shareLink .shareButtons {
+    justify-content: space-between;
+  }
+  .shareRevoke,
+  .sharePublish {
+    font-size: 13px;
+    gap: 4px;
+    padding: 0 8px;
+  }
+  .shareRevoke {
+    margin-left: -6px;
+  }
+  .showcase .examplesTop > span {
+    font-size: 12px;
+  }
+}

@@ -1,7 +1,13 @@
 "use client";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
-  ArrowUp,
+  Send,
+  MousePointer2,
+  CircleDot,
+  Split,
+  Share2,
+  GitCompare,
+  GitMerge,
   Sparkles,
   PanelLeft,
   ArrowUpRight,
@@ -24,8 +30,6 @@ import {
   ListChecks,
   MessageCircle,
   ScanEye,
-  Copy,
-  CheckCheck,
   Expand,
   Minimize2,
   Box,
@@ -35,6 +39,11 @@ import { suggested, followUp, useStudio, type Studio } from "@/lib/use-studio";
 import { previewDocument, type AppCode } from "@/lib/preview";
 import type { Run, Scenario, Version } from "@/lib/types";
 import { report } from "@/lib/report";
+import { Gallery, PublicApp, ShareModal } from "@/components/Sharing";
+import { SourceView, Counterexample, VersionExplorer } from "@/components/Compare";
+import { LiveCanvas } from "@/components/LiveCanvas";
+import { Timeline, RacePicker } from "@/components/Workflow";
+import type { Recipe } from "@/lib/studio-bridge";
 
 function IconButton({
   label,
@@ -120,8 +129,11 @@ function Help({ close }: { close: () => void }) {
         </p>
         <h3>
           <History />
-          回到任意版本
+          录制验收与版本对比
         </h3>
+        <p>
+          打开「录制验收」，用虚构数据操作，再点选一个结果作为预期。保存后，每次改版都会自动回放。点选编辑静态文案、切换主题、对比历史版本均不消耗模型额度。
+        </p>
         <p>
           从历史记录选择旧版，确认恢复后即可从该版继续创作。当前浏览器凭匿名 Cookie 找回项目，清除
           Cookie 或换设备会失去入口。预览中输入的临时数据不会随版本保存。
@@ -133,8 +145,10 @@ function Help({ close }: { close: () => void }) {
         <p>
           需求、用于追改的代码和必要的修复反馈会发送给 DeepSeek。导出的 HTML
           脱离了预览沙箱，运行前请检查源码。请只使用虚构数据，勿粘贴密钥或内部日志。预览限制外部网络访问。每
-          10 分钟最多 5 次模型调用，自动修复也会计入。全站另有总量限制。
+          10 分钟最多 5 次模型调用，自动修复也会计入。双方案占 2
+          次，只保存你选中的版本。全站另有总量限制。
         </p>
+        <p>分享会公开所选版本的页面和代码。撤销后原链接失效，已复制的副本仍可用。</p>
         <button className="primary" onClick={close}>
           知道了
         </button>
@@ -150,6 +164,8 @@ function Composer({
   choose,
   reset,
   locked = false,
+  reference,
+  removeReference,
 }: {
   studio: Studio;
   home?: boolean;
@@ -157,8 +173,11 @@ function Composer({
   choose?: Scenario;
   reset?: () => void;
   locked?: boolean;
+  reference?: Version;
+  removeReference?: () => void;
 }) {
   const [value, setValue] = useState(initial);
+  const [race, setRace] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (initial) {
@@ -172,12 +191,30 @@ function Composer({
       return;
     }
     const scenario = choose === "requests-v1" && /日志|请求/.test(value) ? "requests-v1" : "generic";
-    void s.submit(value.trim(), scenario);
+    void s.submit(
+      value.trim(),
+      scenario,
+      reference ? { mode: "merge", referenceId: reference.id } : { mode: race ? "race" : "model" },
+    );
+    setRace(false);
     setValue("");
     reset?.();
   };
   return (
     <div className={"composer " + (home ? "large" : "small")}>
+      {reference ? (
+        <div className="composerFlag">
+          <span className="mergeNotice">
+            <GitMerge />
+            将参考 v{reference.seq}，合并到当前版
+          </span>
+          <button aria-label="取消合并" onClick={removeReference}>
+            <X />
+          </button>
+        </div>
+      ) : race ? (
+        <div className="composerFlag">并行生成两种设计 · 占用 2 次调用，只保留选中方案</div>
+      ) : null}
       <textarea
         value={value}
         ref={ref}
@@ -205,8 +242,22 @@ function Composer({
       <div className="composerFoot">
         <span className="model">
           <span className="modelDot" />
-          DeepSeek V4.1 Flash
+          <span>
+            DeepSeek<span className="fullModel"> V4.1 Flash</span>
+          </span>
         </span>
+        {!reference && (
+          <button
+            className="raceToggle"
+            aria-pressed={race}
+            title="两个设计方向并行生成，使用 2 次模型调用"
+            disabled={locked || !!s.phase}
+            onClick={() => setRace(!race)}
+          >
+            <Split />
+            双方案
+          </button>
+        )}
         {value.length > 1500 && <small>{value.length}/1800</small>}
         <button
           aria-label={home ? "生成应用" : "发送修改"}
@@ -215,7 +266,7 @@ function Composer({
           disabled={!!s.phase || locked || (!home && !value.trim())}
           onClick={send}
         >
-          {s.phase ? <LoaderCircle className="spin" /> : home ? <Sparkles /> : <ArrowUp />}
+          {s.phase ? <LoaderCircle className="spin" /> : home ? <Sparkles /> : <Send />}
           {home && (s.phase ? "创建中" : "生成应用")}
         </button>
       </div>
@@ -263,6 +314,15 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
       <header>
         <Brand click={() => s.navigate("")} />
         <div className="actions">
+          <button
+            className="soft jumpGallery"
+            onClick={() =>
+              document.getElementById("works")?.scrollIntoView({ block: "center", behavior: "smooth" })
+            }
+          >
+            <Box />
+            精选作品
+          </button>
           <button className="soft" onClick={() => setHistory(true)}>
             <History />
             我的项目{s.projects.length > 0 && <span className="num">{s.projects.length}</span>}
@@ -323,6 +383,7 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
               </button>
             ))}
           </div>
+          <Gallery onOpen={(id) => void s.navigate(id)} ensureSession={s.ensureSession} />
           {s.projects.length > 0 && (
             <section className="recent">
               <div className="examplesTop">
@@ -350,7 +411,21 @@ function downloadFile(name: string, content: string, mime: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-function Checks({ run, active, code }: { run: Run; active?: Version; code: AppCode | null }) {
+function Checks({
+  run,
+  active,
+  code,
+  recipes,
+  onAsk,
+  isHistorical,
+}: {
+  isHistorical: boolean;
+  run: Run;
+  active?: Version;
+  code: AppCode | null;
+  recipes: Recipe[];
+  onAsk: (message: string) => void;
+}) {
   const record = report(run, active?.id, code);
   const save = () =>
     downloadFile("layer-report.json", JSON.stringify(record, null, 2), "application/json");
@@ -358,25 +433,40 @@ function Checks({ run, active, code }: { run: Run; active?: Version; code: AppCo
     <div className="checkList">
       <div className="reportHead">
         <h2>检查结果 {record.artifact && "· v" + active?.seq}</h2>
-        <button className="borderBtn" onClick={save}>
-          <DownloadIcon />
-          {record.artifact ? "导出源码与检查" : "导出检查"}
-          <small>JSON</small>
-        </button>
+        {run.mode === "remix" ? (
+          record.artifact && code ? (
+            <Download code={code} />
+          ) : null
+        ) : (
+          <button className="borderBtn" onClick={save}>
+            <DownloadIcon />
+            {record.artifact ? "导出源码与检查" : "导出检查"}
+            <small>JSON</small>
+          </button>
+        )}
       </div>
-      <p>{run.summary || run.problem}</p>
+      <p>{run.problem || run.summary}</p>
+      {record.artifact && code && active?.scenario === "requests-v2" && (
+        <Counterexample code={code} onAsk={onAsk} isHistorical={isHistorical} />
+      )}
       <p className="runMeta">
         {record.elapsedMs / 1000} 秒 ·{" "}
-        {record.tokens > 0 ? record.tokens.toLocaleString() + " tokens" : "用量未返回"} ·{" "}
-        {run.scenario === "generic" ? "仅检查结构与启动" : "含合成数据交互测试"}
+        {record.tokens > 0
+          ? record.tokens.toLocaleString() + " tokens"
+          : run.mode === "manual" || run.mode === "remix"
+            ? "未调用模型"
+            : "用量未返回"}{" "}
+        ·{" "}
+        {run.mode === "remix" ? "副本" : run.scenario === "generic" ? "基础检查" : "含合成数据交互测试"}
+        {run.checks.some((c) => c.rule.startsWith("录制 · ")) ? " · 已回放录制用例" : ""}
       </p>
-      <p>结果来自本次浏览器观测，仅覆盖以下步骤。</p>
+      {!!run.checks.length && <p>结果仅覆盖以下步骤。</p>}
       {[...new Set(run.checks.map((c) => c.attempt))].reverse().map((a) => {
         const tests = run.checks.filter((c) => c.attempt === a);
         return (
           <section key={a}>
             <h3>
-              {a === 2 ? "修复后" : "首次生成"}
+              {a === 2 ? "修复后" : run.mode === "manual" ? "编辑后" : "首次生成"}
               <span>
                 {tests.filter((c) => c.status === "pass").length} / {tests.length} 通过
               </span>
@@ -386,7 +476,10 @@ function Checks({ run, active, code }: { run: Run; active?: Version; code: AppCo
                 {c.status === "pass" ? <Check className="green" /> : <AlertCircle className="red" />}
                 <div>
                   <strong>
-                    {c.rule}
+                    {c.rule.startsWith("录制 · ")
+                      ? "录制 · " +
+                        (recipes.find((rec) => "录制 · " + rec.id === c.rule)?.name ?? "历史用例")
+                      : c.rule}
                     {c.status === "unknown" ? " · 未确认" : ""}
                   </strong>
                   <p>{c.actual || "无观测结果"}</p>
@@ -398,7 +491,13 @@ function Checks({ run, active, code }: { run: Run; active?: Version; code: AppCo
           </section>
         );
       })}
-      {!run.checks.length && <p>尚未收到检查结果。</p>}
+      {!run.checks.length && (
+        <p>
+          {run.mode === "remix"
+            ? "副本仅复制源码，尚未重新验收。点选编辑或描述修改后，保存时会自动检查。"
+            : "尚未收到检查结果。"}
+        </p>
+      )}
     </div>
   );
 }
@@ -410,71 +509,6 @@ function Download({ code }: { code: AppCode }) {
     <IconButton label="下载 HTML 源码" click={save}>
       <DownloadIcon />
     </IconButton>
-  );
-}
-function Code({ code }: { code: AppCode }) {
-  const [copied, setCopied] = useState(false);
-  const content = previewDocument(code);
-  const [manual, setManual] = useState(false);
-  const pre = useRef<HTMLPreElement>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      if (pre.current) {
-        const range = document.createRange();
-        range.selectNodeContents(pre.current);
-        const select = window.getSelection();
-        select?.removeAllRanges();
-        select?.addRange(range);
-        setManual(true);
-      }
-    }
-  }
-  return (
-    <div className="code">
-      <div className="file">
-        <CodeXml /> index.html
-        <button className="soft" onClick={copy}>
-          {copied ? <CheckCheck /> : <Copy />}
-          {copied ? "已复制" : manual ? "已选中，请手动复制" : "复制"}
-        </button>
-      </div>
-      <pre ref={pre}>{content}</pre>
-    </div>
-  );
-}
-function VersionModal({ studio: s, close }: { studio: Studio; close: () => void }) {
-  return (
-    <Modal title="版本历史" close={close}>
-      <p className="guide">先查看版本，再决定是否恢复。历史记录会一直保留到项目被删除。</p>
-      <div className="versionList">
-        {s.detail!.versions.map((v) => {
-          const parent = s.detail!.versions.find((x) => x.id === v.parent);
-          return (
-            <button
-              key={v.id}
-              className="versionRow"
-              onClick={() => {
-                void s.peek(v);
-                close();
-              }}
-            >
-              <span className="vtag">v{v.seq}</span>
-              <span className="versionInfo">
-                <strong>{v.summary}</strong>
-                <small>
-                  {dateLabel(v.created)} {parent && " · 基于 v" + parent.seq}
-                </small>
-              </span>
-              {v.id === s.detail!.project.current ? <small className="green">当前</small> : <ScanEye />}
-            </button>
-          );
-        })}
-      </div>
-    </Modal>
   );
 }
 function ChatTurn({
@@ -496,9 +530,23 @@ function ChatTurn({
       <div className="bubble">{run.prompt}</div>
       <div className="by">
         <Mark size={19} />
-        Layer {run.attempt > 1 && <span className="vtag">修复 1 次</span>}
+        Layer{" "}
+        {run.mode && run.mode !== "model" && (
+          <span className="vtag">
+            {{ manual: "点选编辑", race: "双方案", merge: "合并", remix: "副本" }[run.mode]}
+          </span>
+        )}
+        {run.attempt > 1 && <span className="vtag">修复 1 次</span>}
       </div>
-      <div className="answer">{run.state === "failed" ? run.problem : run.summary || "正在生成…"}</div>
+      <div className="answer">
+        {run.state === "failed"
+          ? (run.problem || "生成失败") +
+            (run.mode === "merge" ? " 请在版本对比中重新选择参考版本。" : "")
+          : run.mode === "manual" && run.state === "ready"
+            ? "修改已通过检查，已保存为新版本。"
+            : run.summary || "正在生成…"}
+      </div>
+      <Timeline events={run.timeline ?? []} />
       <div className="turnFoot">
         {version && (
           <button disabled={disabled} onClick={preview} className="vtag">
@@ -531,6 +579,11 @@ function Elapsed() {
 }
 function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
   const d = s.detail!;
+  const [mode, setMode] = useState<"edit" | "record" | "preview">("preview");
+  const [sharing, setSharing] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [reference, setReference] = useState<string>();
+  const recipes = d.recipes ?? [];
   const [history, setHistory] = useState(false);
   const [panel, setPanel] = useState<"preview" | "code" | "checks">("preview");
   const [visibleChat, setVisibleChat] = useState(true);
@@ -549,10 +602,40 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
     (last?.state === "failed" && !s.selected ? last : d.runs.find((r) => r.id === active?.runId)) ??
     last;
   const busy = !!s.phase;
-  const src = code ? previewDocument(code) : "";
+  const ask = (message: string, vid?: string) => {
+    s.unselect();
+    setWide(false);
+    setPanel("preview");
+    setPin(null);
+    setMode("preview");
+    setHistory(false);
+    setComparing(false);
+    setReference(vid);
+    setCustom(message.slice(0, 1800));
+    setMobileChat(true);
+    setVisibleChat(true);
+  };
+  function toggle(next: "edit" | "record") {
+    setMode(next === mode && panel === "preview" ? "preview" : next);
+    setDevice(false);
+    setPanel("preview");
+    setMobileChat(false);
+  }
+  function openHistory(compare = false) {
+    setComparing(compare);
+    setHistory(true);
+  }
+  function persist(draft: AppCode, note: string) {
+    setMode("preview");
+    setPanel("preview");
+    setPin(null);
+    setMobileChat(false);
+    setReference(undefined);
+    void s.submit(note || "更新页面样式", active?.scenario, { mode: "manual", code: draft });
+  }
   useEffect(() => {
     if (end.current) end.current.scrollTop = end.current.scrollHeight;
-  }, [s.phase, d.runs.length, s.pending, mobileChat]);
+  }, [s.phase, d.runs.length, s.pending, mobileChat, s.events.length]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setWide(false);
@@ -566,6 +649,10 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
     setMobileChat(false);
   }
   function seeVersion(v: Version) {
+    setMode("preview");
+    setHistory(false);
+    setReference(undefined);
+    setCustom("");
     void s.peek(v);
     setPin(null);
     setPanel("preview");
@@ -592,7 +679,7 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
           <span className="slash">/</span>
           <span className="title">{d.project.title}</span>
           {active && (
-            <button className="vtag" disabled={busy} onClick={() => setHistory(true)}>
+            <button className="vtag" disabled={busy} onClick={() => openHistory()}>
               v{active.seq}
               <ChevronDown />
             </button>
@@ -603,7 +690,7 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
             aria-label="历史版本"
             className="soft"
             disabled={busy || !d.versions.length}
-            onClick={() => setHistory(true)}
+            onClick={() => openHistory()}
           >
             <History />
             <span>历史版本</span>
@@ -617,6 +704,17 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
             <Plus />
             <span>新建项目</span>
           </button>
+          {active && (
+            <button
+              className="primary publishBtn"
+              aria-label="发布分享"
+              disabled={busy}
+              onClick={() => setSharing(true)}
+            >
+              <Share2 />
+              <span>发布</span>
+            </button>
+          )}
           <IconButton label="使用指南" click={help}>
             <CircleHelp />
           </IconButton>
@@ -668,6 +766,7 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                   {s.checking?.attempt === 2 ? " · 第 2 次" : ""}
                   <Elapsed />
                 </div>
+                <Timeline live events={s.events} />
                 {s.checking?.summary && <div className="answer">{s.checking.summary}</div>}
               </>
             )}
@@ -686,11 +785,15 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
               </button>
             )}
             <Composer
-              key={custom || d.project.revision}
+              key={custom || d.project.current || d.project.id}
               studio={s}
               locked={!!s.selected}
               initial={custom}
+              reference={d.versions.find((v) => v.id === reference)}
+              removeReference={() => setReference(undefined)}
               reset={() => {
+                setMode("preview");
+                setReference(undefined);
                 setCustom("");
                 setPin(null);
                 setPanel("preview");
@@ -735,8 +838,46 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                 检查
               </button>
             </div>
+            {code && (
+              <div className="tools">
+                {!s.selected && (
+                  <>
+                    <button
+                      disabled={busy}
+                      aria-pressed={mode === "edit" && panel === "preview"}
+                      aria-label="点选编辑"
+                      title="点选编辑与主题"
+                      onClick={() => toggle("edit")}
+                    >
+                      <MousePointer2 />
+                      <span className="toolLabel">点选编辑</span>
+                    </button>
+                    <button
+                      disabled={busy}
+                      aria-pressed={mode === "record" && panel === "preview"}
+                      aria-label="录制验收"
+                      title="录制验收与回放"
+                      onClick={() => toggle("record")}
+                    >
+                      <CircleDot />
+                      <span className="toolLabel">录制验收</span>
+                      {!!recipes.length && <span className="recordCount">{recipes.length}</span>}
+                    </button>
+                  </>
+                )}
+                <button
+                  aria-label="版本对比"
+                  title="版本对比"
+                  disabled={busy || d.versions.length < 2}
+                  onClick={() => openHistory(true)}
+                >
+                  <GitCompare />
+                  <span className="toolLabel">对比</span>
+                </button>
+              </div>
+            )}
             <div className="right">
-              {panel === "preview" && code && (
+              {panel === "preview" && code && mode === "preview" && (
                 <>
                   <IconButton
                     label={device ? "桌面预览" : "手机预览"}
@@ -788,12 +929,16 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
           )}
           <div className={"canvas " + (device ? "phone" : "")} hidden={panel !== "preview"}>
             {code ? (
-              <iframe
+              <LiveCanvas
                 key={active?.id + "-" + reload}
-                title="应用预览"
-                referrerPolicy="no-referrer"
-                sandbox="allow-scripts"
-                srcDoc={src}
+                code={code}
+                mode={s.selected ? "preview" : mode}
+                onMode={setMode}
+                recipes={recipes}
+                onRecipes={s.saveRecipes}
+                onSave={persist}
+                onAsk={ask}
+                locked={busy || !!s.selected}
               />
             ) : (
               <div className="waiting">
@@ -803,6 +948,9 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                       <Mark size={48} />
                     </div>
                     <h2>{s.phase}</h2>
+                    <div className="waitTrace">
+                      <Timeline live events={s.events.slice(-4)} />
+                    </div>
                     <p>
                       已等待 <Elapsed />
                       ，完成检查后自动打开。
@@ -824,12 +972,23 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
               </div>
             )}
           </div>
-          {panel === "code" && code && <Code code={code} />}
+          {panel === "code" && code && <SourceView code={code} />}
           {panel === "checks" && diagnostics && (
-            <Checks run={diagnostics} active={active} code={code} />
+            <Checks
+              isHistorical={!!s.selected}
+              run={diagnostics}
+              active={active}
+              code={code}
+              recipes={recipes}
+              onAsk={ask}
+            />
           )}
         </section>
       </main>
+      {sharing && active && (
+        <ShareModal project={d.project} version={active} close={() => setSharing(false)} />
+      )}
+      {s.race && <RacePicker decision={s.race} />}
       {!wide && (
         <div className="phoneNav">
           <button aria-pressed={mobileChat} onClick={() => setMobileChat(true)}>
@@ -843,10 +1002,15 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
         </div>
       )}
       {history && (
-        <VersionModal
-          studio={s}
+        <VersionExplorer
+          detail={d}
+          recipes={recipes}
+          initialCompare={comparing}
+          onPreview={seeVersion}
+          onAsk={ask}
           close={() => {
             setHistory(false);
+            setComparing(false);
             setPanel("preview");
             setPin(null);
             setMobileChat(false);
@@ -862,7 +1026,14 @@ export default function Page() {
   const [help, setHelp] = useState(false);
   return (
     <>
-      {s.opening ? (
+      {s.shared ? (
+        <PublicApp
+          key={s.shared}
+          id={s.shared}
+          home={() => void s.navigate("")}
+          onOpen={(id) => void s.navigate(id)}
+        />
+      ) : s.opening ? (
         <div className="loading">
           <LoaderCircle className="spin" />
           正在打开项目
