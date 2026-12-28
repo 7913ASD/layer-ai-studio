@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
+import { counter, snapshot } from "./fixtures/react-project.mjs";
 import { plan } from "../lib/preview.ts";
 
 const bundle = await build({
@@ -95,13 +96,7 @@ async function setup(t, limits = {}) {
   async function respond(_, init) {
     requests.push(JSON.parse(JSON.parse(init.body).messages[1].content));
     const n = requests.length;
-    const page = {
-      title: "示例",
-      summary: "调整 " + n,
-      html: `<main>${n}</main>`,
-      css: "main{color:blue}",
-      js: "void 0",
-    };
+    const page = counter(n);
     return Response.json({
       choices: [{ finish_reason: "stop", message: { content: JSON.stringify(page) } }],
       usage: { prompt_tokens: 10, completion_tokens: 5 },
@@ -122,6 +117,7 @@ async function setup(t, limits = {}) {
   return { env, DB, api, path, request, check, publish, fetch, respond, requests };
 }
 
+const sources = (code) => ({ ...code.react, css: code.css });
 const draft = (revision = 0, baseVersionId = null) => ({
   revision,
   baseVersionId,
@@ -160,6 +156,8 @@ test("重复发送和重复提交检查只消耗一次调用，检查通过后�
   const run = await api("/runs", data);
   assert.equal(run.state, "checking");
   assert.equal((await api()).versions.length, 0);
+  assert.deepEqual(run.code, snapshot(counter(1)));
+  assert.deepEqual((await api()).runs[0].code, run.code);
   assert.equal((await api("/runs", data)).id, run.id);
   await api("/runs", draft(), 409);
   await check(run, [passes[0], passes[0]], 400);
@@ -173,6 +171,7 @@ test("重复发送和重复提交检查只消耗一次调用，检查通过后�
   assert.equal(detail.project.current, run.artifact);
   assert.equal(detail.versions.length, 1);
   assert.deepEqual(detail.code, run.code);
+  assert.deepEqual((await api("/versions/" + run.artifact)).code, run.code);
   assert.equal(DB.prepare("SELECT candidate FROM runs").first().candidate, null);
   assert.equal(requests.length, 1);
 });
@@ -184,7 +183,7 @@ test("检查失败时只修复一次，旧报告不能覆盖修复后的候选",
   assert.equal(second.state, "checking");
   assert.equal(second.attempt, 2);
   assert.notEqual(second.artifact, first.artifact);
-  assert.deepEqual(requests[1].base, first.code);
+  assert.deepEqual(requests[1].base, sources(first.code));
   assert.match(requests[1].feedback, /页面空白/);
   await check(first, passes, 409);
   const ready = await check(second);
@@ -258,7 +257,7 @@ test("回退时仍在生成的响应迟到，不能覆盖当前版本或消耗�
   assert.equal(detail.versions.length, 2);
   assert.equal(detail.versions[0].parent, one.artifact);
   assert.equal(fetch.mock.callCount(), 3);
-  assert.deepEqual(requests[1].base, one.code);
+  assert.deepEqual(requests[1].base, sources(one.code));
 });
 
 test("配额耗尽后拒绝生成，其他计数器和已发布版本保持不变", async (t) => {
@@ -364,7 +363,7 @@ test("用例跨刷新保存，手动版本缺失或伪报预期时保留旧版�
   const saved = await check(second, [...passes, replayed(recipe, "¥25")]);
   assert.equal(saved.state, "ready");
   assert.equal(saved.tokens, 0);
-  assert.equal((await api()).code.css, "main{color:red}");
+  assert.deepEqual((await api()).code, { ...v1.code, css: "main{color:red}" });
   assert.equal(saved.timeline.at(-1).label, "版本已保存");
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -387,6 +386,8 @@ test("双方案复用同一请求，原子占用两次，只有选中的 B 写�
   const params = { ...draft(), mode: "race" };
   const run = await api("/runs", params);
   const [a, b] = run.choices;
+  assert.deepEqual(a.code, snapshot(counter(1)));
+  assert.deepEqual(b.code, snapshot(counter(2)));
   assert.equal((await api("/runs", params)).id, run.id);
   assert.equal(fetch.mock.callCount(), 2);
   assert.notEqual(requests[0].prompt, requests[1].prompt);
@@ -438,10 +439,14 @@ test("两类修复都保留合并参考，并且不会把参考版写入最终�
       fetch.mock.mockImplementationOnce(async () =>
         Response.json({ choices: [{ finish_reason: "length" }] }),
       );
-    let r = await api("/runs", { ...draft(2, two.artifact), mode: "merge", referenceId: one.artifact });
+    let r = await api("/runs", {
+      ...draft(2, two.artifact),
+      mode: "merge",
+      referenceId: one.artifact,
+    });
     if (type === "browser") r = await check(r, failure);
     assert.equal(r.attempt, 2);
-    assert.deepEqual(requests.at(-1).reference, one.code);
+    assert.deepEqual(requests.at(-1).reference, sources(one.code));
     assert.equal((await check(r)).state, "ready");
     assert.deepEqual((await api()).code, r.code);
     fetch.mock.restore();
@@ -454,8 +459,8 @@ test("参考版只能来自同项目，合并保留当前版本为父节点", as
   const merge = { ...draft(2, two.artifact), mode: "merge", referenceId: one.artifact };
   await api("/runs", { ...merge, referenceId: crypto.randomUUID() }, 404);
   const r = await api("/runs", merge);
-  assert.deepEqual(requests[2].base, two.code);
-  assert.deepEqual(requests[2].reference, one.code);
+  assert.deepEqual(requests[2].base, sources(two.code));
+  assert.deepEqual(requests[2].reference, sources(one.code));
   await check(r);
   assert.equal((await api()).versions[0].parent, two.artifact);
 });
@@ -478,13 +483,7 @@ test("流式模型输出只展示字符数和阶段，完整解析后才传送�
       env,
     );
   const project = await (await post("", { title: "流式" })).json();
-  const content = JSON.stringify({
-    title: "中文",
-    summary: "摘要",
-    html: "<main>示例</main>",
-    css: "body{}",
-    js: "void 0",
-  });
+  const content = JSON.stringify(counter());
   const chunks = [content.slice(0, 10), content.slice(10)].map((part) => ({
     choices: [{ delta: { content: part, reasoning_content: "never-forward" } }],
   }));
@@ -518,7 +517,72 @@ test("流式模型输出只展示字符数和阶段，完整解析后才传送�
   assert.ok(frames.some((x) => x.event?.key === "model"));
   const last = frames.pop().result;
   assert.equal(last.tokens, 34);
-  assert.equal(last.code.html, "<main>示例</main>");
+  assert.deepEqual(last.code, snapshot());
   assert.ok(last.timeline.some((e) => e.label === "结构检查通过"));
-  assert.doesNotMatch(JSON.stringify(frames), /<main>/);
+  assert.doesNotMatch(JSON.stringify(frames), /<main>|increment|useState/);
+});
+
+test("旧快照的模型追改转换为 React，恢复原版本仍返回未经改写的旧源码", async (t) => {
+  const { DB, api, requests, publish } = await setup(t);
+  const prev = await publish();
+  const old = { html: "<h1>历史</h1>", css: "h1{}", js: "void 0" };
+  DB.prepare("UPDATE versions SET code=? WHERE id=?").bind(JSON.stringify(old), prev.artifact).run();
+  assert.deepEqual((await api()).code, old);
+  const upgraded = await publish(1, prev.artifact);
+  assert.deepEqual(requests[1].base, old);
+  assert.deepEqual(upgraded.code, snapshot(counter(2)));
+  assert.deepEqual((await api()).code, upgraded.code);
+  await api("/restore", { versionId: prev.artifact, revision: 2 });
+  assert.deepEqual((await api()).code, old);
+  assert.deepEqual((await api("/versions/" + upgraded.artifact)).code, upgraded.code);
+});
+
+test("React 手改拒绝丢件和降级，旧模型响应连续两次均不写入历史", async (t) => {
+  const { api, publish, fetch } = await setup(t);
+  const one = await publish();
+  const old = { html: "<h1>旧输出</h1>", css: "h1{}", js: "void 0" };
+  for (const code of [
+    old,
+    { ...one.code, js: "void 0" },
+    { ...one.code, react: { ...one.code.react, app: "" } },
+    { ...one.code, react: { ...one.code.react, logic: undefined } },
+  ])
+    await api("/runs", { ...draft(1, one.artifact), mode: "manual", code }, 400);
+  fetch.mock.mockImplementation(async () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: { content: JSON.stringify({ ...old, title: "旧稿", summary: "旧稿" }) },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }),
+  );
+  const run = await api("/runs", draft(1, one.artifact));
+  assert.equal(run.state, "failed");
+  assert.equal(run.attempt, 2);
+  assert.equal(run.tokens, 30);
+  assert.equal(fetch.mock.callCount(), 3);
+  const current = await api();
+  assert.equal(current.versions.length, 1);
+  assert.deepEqual(current.code, one.code);
+});
+
+test("模块导入与导出不符时修复刚生成的源码，检查通过前不产生版本", async (t) => {
+  const { api, check, fetch, requests } = await setup(t);
+  const broken = { ...counter(9), logic: "export function other(n) { return n + 1 }" };
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(broken) } }],
+    }),
+  );
+  const fixed = await api("/runs", draft());
+  assert.equal(fixed.attempt, 2);
+  assert.equal(fixed.state, "checking");
+  assert.deepEqual(requests[0].base, sources(snapshot(broken)));
+  assert.match(requests[0].feedback, /increment/);
+  assert.equal((await api()).versions.length, 0);
+  assert.equal((await check(fixed)).state, "ready");
+  assert.deepEqual((await api()).code, snapshot(counter(1)));
 });

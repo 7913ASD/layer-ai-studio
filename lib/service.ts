@@ -43,7 +43,7 @@ function strip(row: Row, recipes: Recipe[]) {
     timeline: JSON.parse(row.timeline || "[]"),
     recipes: d ? recipes : undefined,
     choices: d?.choices,
-    code: d ? { html: d.html, css: d.css, js: d.js } : undefined,
+    code: d ? codeBody.parse(d) : undefined,
   };
 }
 const generateBody = z.object({
@@ -373,7 +373,7 @@ async function route(
         scenario: r.scenario,
       });
       event(
-        "收到完整代码",
+        "收到完整代码 · React",
         Math.round((Date.now() - start) / 100) / 10 +
           " 秒 · " +
           (usage.input + usage.output) +
@@ -382,7 +382,7 @@ async function route(
       const checks = attach(r, validateCode(draft));
       await q("UPDATE runs SET tokens=tokens+? WHERE id=?", usage.input + usage.output, r.id).run();
       if (checks.some((c) => c.attempt === r.attempt && c.status !== "pass"))
-        return repair(r, checks, base, reference);
+        return repair(r, checks, draft, reference);
       const res = await q(
         `UPDATE runs SET state='checking', candidate=?,artifact=?,summary=?,checks=?,updated=?
         WHERE project=? AND id=? AND state='generating' AND attempt=? AND created>=?
@@ -501,6 +501,8 @@ async function route(
     if (project.current !== req.baseVersionId || project.revision !== req.revision) throw conflict();
     const base = project.current ? await version(project.current) : undefined;
     if (req.mode === "manual" && (!base || !req.code)) throw new Problem(400, "请从已有版本开始编辑。");
+    if (req.mode === "manual" && base?.code.react && !req.code?.react)
+      throw new Problem(400, "请保留 React 项目的组件和业务模块。");
     if (req.mode === "merge" && (!base || !req.referenceId || req.referenceId === project.current))
       throw new Problem(400, "请选择另一版本作为参考。");
     const reference = req.mode === "merge" ? await version(req.referenceId!) : undefined;
@@ -556,7 +558,7 @@ async function route(
         row.revision,
       ).run();
       if (!res.meta.changes) return fail(row, "当前版本已更新，请重新编辑。");
-      event("点选编辑已通过结构检查", "未调用模型");
+      event("手动编辑已通过结构检查", "未调用模型");
       return result(rid);
     }
     return produce(row, base?.code, undefined, reference?.code);
@@ -598,7 +600,11 @@ async function route(
     const expected = required.find((v) => v.rule === c.rule)?.expected;
     if (c.source !== "fixture" || expected === undefined) return c;
     if (c.status === "unknown") return { ...c, expected };
-    return { ...c, expected, status: c.actual === expected && c.status === "pass" ? "pass" : "fail" };
+    return {
+      ...c,
+      expected,
+      status: c.actual === expected && c.status === "pass" ? "pass" : "fail",
+    };
   });
   const sufficient =
     ["页面渲染", "运行异常"].every((name) =>
@@ -616,7 +622,7 @@ async function route(
   );
   const checks = attach(r, observed);
   const draft: Draft = JSON.parse(r.candidate);
-  const code = { html: draft.html, css: draft.css, js: draft.js };
+  const code = codeBody.parse(draft);
   if (observed.some((c) => c.status === "unknown"))
     return fail(
       r,

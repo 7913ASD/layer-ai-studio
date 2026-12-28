@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { counter, snapshot } from "./fixtures/react-project.mjs";
 import { generate, ProviderError } from "../lib/provider.ts";
 
 const input = { key: "mock-secret", prompt: "做一个计数器", scenario: "generic" };
-const page = {
-  title: "计数器",
-  summary: "点击按钮加一。",
-  html: '<button id="count">0</button>',
-  css: "button { color: blue }",
-  js: 'document.querySelector("button").addEventListener("click", e => e.target.textContent++)',
-};
+const page = counter();
+const code = snapshot(page);
 
 function completion(content = JSON.stringify(page), reason = "stop") {
   return Response.json({
@@ -29,11 +25,16 @@ function checkError(code) {
   };
 }
 
-test("一次 POST 生成完整页面，通用场景不携带示例，密钥只进入请求头", async (t) => {
+test("一次 POST 生成 React 工程源码，通用场景不携带示例，密钥只进入请求头", async (t) => {
   const signal = new AbortController().signal;
   const timeout = t.mock.method(AbortSignal, "timeout", () => signal);
   const fetch = t.mock.method(globalThis, "fetch", async () => completion());
-  assert.deepEqual(await generate(input), { ...page, usage: { input: 145, output: 213 } });
+  assert.deepEqual(await generate(input), {
+    ...code,
+    title: page.title,
+    summary: page.summary,
+    usage: { input: 145, output: 213 },
+  });
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(timeout.mock.calls[0].arguments, [50_000]);
   const [endpoint, options] = fetch.mock.calls[0].arguments;
@@ -56,6 +57,8 @@ test("一次 POST 生成完整页面，通用场景不携带示例，密钥只�
     ["system", "user"],
   );
   assert.deepEqual(JSON.parse(messages[1].content), { prompt: input.prompt });
+  for (const path of ["src/App.jsx", "src/components/View.jsx", "src/logic.js", "src/styles.css"])
+    assert.ok(messages[0].content.includes(path));
 });
 
 test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码与反馈", async (t) => {
@@ -68,7 +71,7 @@ test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码�
     prompt,
     scenario: "requests-v2",
     model: "model-override",
-    base: page,
+    base: { ...code, title: "private" },
     feedback,
   });
   const [v1, v2] = fetch.mock.calls.map((call) => JSON.parse(call.arguments[1].body));
@@ -86,8 +89,31 @@ test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码�
   assert.doesNotMatch(v1.messages[0].content, /data-testid="dedup"/);
   assert.match(v2.messages[0].content, /data-testid="dedup"/);
   assert.equal(v2.model, "model-override");
-  const { html, css, js } = page;
-  assert.deepEqual(JSON.parse(v2.messages[1].content), { prompt, base: { html, css, js }, feedback });
+  assert.deepEqual(JSON.parse(v2.messages[1].content), {
+    prompt,
+    base: { ...code.react, css: code.css },
+    feedback,
+  });
+});
+
+test("旧版仅作迁移输入，合并引用仅携带四份源码，不携带元数据", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => completion());
+  const legacy = { html: "<main>旧版</main>", css: "body{}", js: "void 0" };
+  const result = await generate({
+    ...input,
+    base: { ...legacy, title: "private" },
+    reference: { ...code, react: { ...code.react, metadata: "private" }, prompt: "private" },
+  });
+  const messages = JSON.parse(fetch.mock.calls[0].arguments[1].body).messages;
+  assert.deepEqual(JSON.parse(messages[1].content), {
+    prompt: input.prompt,
+    base: legacy,
+    reference: { ...code.react, css: code.css },
+  });
+  assert.match(messages[0].content, /迁移/);
+  assert.equal(result.html, "");
+  assert.equal(result.js, "");
+  assert.deepEqual(result.react, code.react);
 });
 
 test("缺少密钥时不调用服务，HTTP 失败时不重试或转发原文", async (t) => {
@@ -126,8 +152,20 @@ test("拦截不完整、超长与无效响应，区分被截断的结果", async
     completion("raw-response"),
     completion(null),
     completion("null"),
-    completion(JSON.stringify({ ...page, html: " " })),
-    completion(JSON.stringify({ ...page, js: false })),
+    completion(
+      JSON.stringify({
+        title: "旧版",
+        summary: "旧版",
+        html: "<p>旧版</p>",
+        js: "void 0",
+        css: "p{}",
+      }),
+    ),
+    completion(JSON.stringify({ ...page, html: "<p>混合内容</p>" })),
+    completion(JSON.stringify({ ...page, app: " " })),
+    completion(JSON.stringify({ ...page, logic: false })),
+    completion(JSON.stringify({ ...page, view: undefined })),
+    completion(JSON.stringify({ ...page, logic: "x".repeat(24_001) })),
     completion(JSON.stringify({ ...page, css: undefined })),
     completion(JSON.stringify({ ...page, summary: "x".repeat(500) })),
   ]) {

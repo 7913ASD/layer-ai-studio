@@ -1,4 +1,15 @@
-export type AppCode = { html: string; css: string; js: string };
+import { compileReact, previewScript, type ReactSource } from "./react-project.ts";
+
+export type AppCode = { html: string; css: string; js: string; react?: ReactSource };
+const cache = new WeakMap<ReactSource, { source: string; result: string }>();
+function compiled(project: ReactSource) {
+  const source = JSON.stringify([project.logic, project.view, project.app]);
+  const found = cache.get(project);
+  if (found?.source === source) return found.result;
+  const result = compileReact(project);
+  cache.set(project, { source, result });
+  return result;
+}
 export type Check = {
   rule: string;
   status: "pass" | "fail" | "unknown";
@@ -16,7 +27,28 @@ const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 140);
 function structureIssue(code: AppCode): string {
   if (!code || [code.html, code.css, code.js].some((v) => typeof v !== "string"))
     return "html、css 和 js 必须都是字符串";
-  const { html, css, js } = code;
+  const { css, react } = code;
+  let { html, js } = code;
+  if (react !== undefined) {
+    if (
+      !react ||
+      html ||
+      js ||
+      !css.trim() ||
+      [react.app, react.view, react.logic].some((part) => typeof part !== "string" || !part.trim()) ||
+      JSON.stringify(code).length > 48000
+    )
+      return "React 项目必须包含 App.jsx、View.jsx、logic.js、styles.css 且不能混入旧脚本";
+    html = react.app + "\n" + react.view;
+    js = html + "\n" + react.logic;
+    if (
+      /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|eval|Function|require|localStorage|sessionStorage)\b/.test(
+        js,
+      )
+    )
+      return "请使用 React 渲染，不支持注入 HTML、动态执行或访问浏览器存储";
+    if (/url\(\s*["']?(?!data:image\/|#)[^"'\s)]/i.test(css)) return "样式只能使用内联图片";
+  }
   if (!html.trim() && !js.trim()) return "缺少页面内容";
   if (/<\/?script\b/i.test(html) || /<\/script\b/i.test(js) || /<\/style\b/i.test(css))
     return "脚本和样式请放在独立字段中，不能包含提前闭合的标签";
@@ -41,14 +73,20 @@ function structureIssue(code: AppCode): string {
   )
     return "页面只能使用内联资源";
   if (
-    /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|eval|import)\s*\(|\bimport\s+(?:["'{*]|\w+\s+from\b)/.test(
-      js,
-    ) ||
+    (!react && /\bimport\s+(?:["'{*]|\w+\s+from\b)/.test(js)) ||
+    /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|eval|import)\s*\(/.test(js) ||
     /\bwindow\s*\.\s*(?:open\s*\(|parent\b|top\b)|\b(?:parent|top|opener)\s*\.\s*(?:postMessage|location|document)\b|\blocation\s*(?:\.\s*(?:href\s*=|replace\s*\(|assign\s*\()|=(?!=))/.test(
       js,
     )
   )
     return "请移除网络请求、动态执行、跳转或跨窗口访问";
+  if (react) {
+    try {
+      compiled(react);
+    } catch (error) {
+      return error instanceof Error ? error.message : "React 源码无法编译";
+    }
+  }
   return "";
 }
 
@@ -60,7 +98,7 @@ export function validateCode(code: AppCode): Check[] {
       rule: "页面结构与资源",
       source: "server",
       status: issue ? "fail" : "pass",
-      expected: "独立运行的 HTML、CSS 和 JS",
+      expected: code?.react ? "React 组件与业务模块可独立编译" : "独立运行的 HTML、CSS 和 JS",
       actual: issue || "结构检查通过",
       durationMs: Date.now() - start,
     },
@@ -71,12 +109,14 @@ const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
 
 function documentFor(code: AppCode, probe = ""): string {
+  const html = code.react ? '<div id="root"></div>' : code.html;
+  const js = code.react ? previewScript(compiled(code.react)) : code.js;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
 ${probe}<style>${code.css}</style></head>
-<body>${code.html}<script>
-${code.js}
+<body>${html}<script>
+${js}
 </script></body></html>`;
 }
 
@@ -219,8 +259,14 @@ const probeScript = String.raw`
         clipboardData.setData("text/plain", text)
         insert = logs.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
       }
-      if (insert) logs.value = text
+      if (insert) {
+        // A controlled React input tracks instance writes. Mimic a browser edit.
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(logs), "value")?.set
+        if (setter) setter.call(logs, text)
+        else logs.value = text
+      }
       changed(logs)
+      await wait(16)
       element("apply", "button").click()
       await wait(30)
     }

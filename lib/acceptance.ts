@@ -31,8 +31,16 @@ export const recipeBody = z.object({
     .max(5)
     .refine((list) => new Set(list.map((r) => r.id)).size === list.length),
 });
+const source = z.string().max(36000);
+const moduleSource = source.min(1);
 export const codeBody = z
-  .object({ html: z.string().max(36000), css: z.string().max(36000), js: z.string().max(36000) })
+  .object({
+    html: source,
+    css: source,
+    js: source,
+    react: z.object({ app: moduleSource, view: moduleSource, logic: moduleSource }).optional(),
+  })
+  .refine((code) => !code.react || (!code.html && !code.js && !!code.css.trim()))
   .refine((code) => JSON.stringify(code).length <= 48000);
 export const ruleName = (recipe: Recipe) => "录制 · " + recipe.id;
 export function auditRecipe(c: Check, recipes: Recipe[]): Check {

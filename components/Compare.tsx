@@ -10,8 +10,14 @@ import {
   Columns2,
   Copy,
   FileDiff,
+  FolderOpen,
+  FileCode2,
+  FileText,
+  FileJson,
+  Terminal,
   GitBranch,
   LoaderCircle,
+  PencilLine,
   Play,
   RotateCcw,
   ScanEye,
@@ -22,6 +28,8 @@ import {
 } from "lucide-react";
 import { type AppCode, type Check, previewDocument } from "@/lib/preview";
 import { api } from "@/lib/use-studio";
+import { projectFiles, sourceFiles } from "@/lib/project-files";
+import { SourceEditor, type SourceSave } from "./SourceEditor";
 import { replayRecipe, type Recipe } from "@/lib/studio-bridge";
 import type { Detail, Version } from "@/lib/types";
 import {
@@ -40,7 +48,7 @@ import "./compare.css";
 function highlight(line: string) {
   // Tokenize to text nodes only. Untrusted markup never enters the host DOM.
   const tokens =
-    /(\/\/.*|<!--.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|<\/?[a-zA-Z][\w-]*|\b(?:function|return|class|const|let|var|if|else|for|of|in|try|catch|throw|new|this|async|await|true|false|null|undefined|break|continue|while|switch|case|default)\b|#[a-fA-F0-9]{3,8}\b|\b\d+(?:\.\d+)?(?:px|em|rem|ms|vh|vw|%)?|\b[a-zA-Z_][\w-]*(?=\s*[:=(]))/g;
+    /(\/\/.*|<!--.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|<\/?[a-zA-Z][\w-]*|\b(?:import|export|from|function|return|class|const|let|var|if|else|for|of|in|try|catch|throw|new|this|async|await|true|false|null|undefined|break|continue|while|switch|case|default)\b|#[a-fA-F0-9]{3,8}\b|\b\d+(?:\.\d+)?(?:px|em|rem|ms|vh|vw|%)?|\b[a-zA-Z_][\w-]*(?=\s*[:=(]))/g;
   return line.split(tokens).map((t, i) => {
     if (!(i % 2)) return t;
     const type = /^(\/|<!--)/.test(t)
@@ -59,10 +67,110 @@ function highlight(line: string) {
     );
   });
 }
-export function SourceView({ code }: { code: AppCode }) {
-  const content = previewDocument(code);
-  const [notice, setNotice] = useState("");
+export function SourceView({ code, save }: { code: AppCode; save?: SourceSave }) {
+  const [editing, setEditing] = useState(false);
+  const files = useMemo<Record<string, string>>(
+    () => (code.react ? projectFiles(code) : { "index.html": previewDocument(code) }),
+    [code],
+  );
+  const [selected, setSelected] = useState("src/App.jsx");
   const pre = useRef<HTMLPreElement>(null);
+  const paths = Object.keys(files);
+  const path = paths.includes(selected) ? selected : paths[0];
+  const editable = code.react && save && Object.hasOwn(sourceFiles(code), path);
+  const tree = (folder: string) =>
+    paths
+      .filter((file) => file.slice(0, file.lastIndexOf("/") + 1) === folder)
+      .map((file) => {
+        const Icon = file.endsWith(".md") ? FileText : file.endsWith(".json") ? FileJson : FileCode2;
+        return (
+          <button
+            key={file}
+            aria-current={file === path ? "true" : undefined}
+            aria-label={file}
+            onClick={() => setSelected(file)}
+          >
+            <Icon className={"lx-ext-" + file.split(".").at(-1)} />
+            {file.slice(folder.length)}
+          </button>
+        );
+      });
+  return (
+    <div className="code">
+      <div className="lx-sourceBody">
+        {code.react && (
+          <nav className="lx-files" aria-label="项目文件">
+            <div className="lx-filesTitle">
+              项目文件 <small>{paths.length}</small>
+            </div>
+            <div className="lx-folder">
+              <FolderOpen />
+              src
+            </div>
+            <div className="lx-children">
+              {tree("src/")}
+              <div className="lx-folder">
+                <FolderOpen />
+                components
+              </div>
+              <div className="lx-children">{tree("src/components/")}</div>
+            </div>
+            {tree("")}
+          </nav>
+        )}
+        <div className="lx-sourceMain">
+          <div className="file">
+            <CodeXml />
+            <span className={code.react ? "lx-path" : ""}>{path}</span>
+            {code.react && (
+              <div className="lx-pathPicker">
+                <select
+                  aria-label="选择源码文件"
+                  value={path}
+                  onChange={(event) => setSelected(event.target.value)}
+                >
+                  {paths.map((file) => (
+                    <option key={file}>{file}</option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </div>
+            )}
+            {editable && (
+              <button
+                className="soft lx-editButton"
+                aria-label="编辑源码"
+                title="编辑源码"
+                disabled={!!save?.phase}
+                onClick={() => setEditing(true)}
+              >
+                <PencilLine /> <span>编辑源码</span>
+              </button>
+            )}
+            <CopyFile key={path} content={files[path]} pre={pre} />
+          </div>
+          <pre key={path} ref={pre}>
+            <SourceText content={files[path]} />
+          </pre>
+        </div>
+      </div>
+      {editing && save && (
+        <SourceEditor code={code} start={path} save={save} close={() => setEditing(false)} />
+      )}
+      <div className="lx-sourceFoot">
+        {code.react ? (
+          <>
+            <Terminal /> 解压后运行 <code>npm install</code> 和 <code>npm run dev</code>
+          </>
+        ) : (
+          <>旧版 HTML 暂不支持导出 React 工程。将它设为当前版本，再通过对话升级即可。</>
+        )}
+      </div>
+    </div>
+  );
+}
+function CopyFile({ content, pre }: { content: string; pre: React.RefObject<HTMLPreElement | null> }) {
+  const [notice, setNotice] = useState("");
   async function copy() {
     try {
       await navigator.clipboard.writeText(content);
@@ -74,10 +182,24 @@ export function SourceView({ code }: { code: AppCode }) {
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
-      setNotice("已选中，请手动复制");
+      setNotice("请手动复制");
     }
     setTimeout(() => setNotice(""), 2200);
   }
+  return (
+    <button
+      className="soft"
+      onClick={copy}
+      aria-label={notice || "复制"}
+      title="复制"
+      aria-live="polite"
+    >
+      {notice ? <CheckCheck /> : <Copy />}
+      <span>{notice || "复制"}</span>
+    </button>
+  );
+}
+function SourceText({ content }: { content: string }) {
   const lines = useMemo(
     () =>
       content.split("\n").map((line, i, sourceLines) => (
@@ -88,20 +210,10 @@ export function SourceView({ code }: { code: AppCode }) {
       )),
     [content],
   );
-  return (
-    <div className="code">
-      <div className="file">
-        <CodeXml />
-        index.html
-        <button className="soft" onClick={copy}>
-          {notice ? <CheckCheck /> : <Copy />}
-          {notice || "复制"}
-        </button>
-      </div>
-      <pre ref={pre}>{lines}</pre>
-    </div>
-  );
+  return lines;
 }
+
+const displayName = (file: string) => (file.includes("/") ? file : file.toUpperCase());
 
 type Pair = { before: AppCode; after: AppCode };
 export function DiffView({ before, after }: Pair) {
@@ -120,7 +232,7 @@ export function DiffView({ before, after }: Pair) {
           </button>
           {changed.map((f) => (
             <button key={f.file} aria-pressed={f.file === file} onClick={() => setSelected(f.file)}>
-              {f.file.toUpperCase()} <b>+{f.added}</b> <i>−{f.removed}</i>
+              {displayName(f.file)} <b>+{f.added}</b> <i>−{f.removed}</i>
             </button>
           ))}
         </div>
@@ -134,7 +246,7 @@ export function DiffView({ before, after }: Pair) {
           .filter((f) => file === "all" || f.file === file)
           .map((f) => (
             <section key={f.file}>
-              <div className="lx-fileLabel">{f.file.toUpperCase()} · 旧行号 / 新行号</div>
+              <div className="lx-fileLabel">{displayName(f.file)} · 旧行号 / 新行号</div>
               {f.rows.map((row, i) => {
                 const kind = !row.left ? "plus" : !row.right ? "minus" : "same";
                 if (!full && kind === "same") return null;
@@ -186,11 +298,7 @@ function useSnapshot(detail: Detail, version: Version) {
     };
   }, [id, current, project, detail.code, attempt, version.seq]);
   const result =
-    id === current && detail.code
-      ? { id, code: detail.code }
-      : loaded?.id === id
-        ? loaded
-        : undefined;
+    id === current && detail.code ? { id, code: detail.code } : loaded?.id === id ? loaded : undefined;
   return {
     code: result?.code,
     error: result?.error,
@@ -485,13 +593,7 @@ function Split({ before, after, recipes, labels }: Pair & { recipes: Recipe[]; l
     const added = files.reduce((n, f) => n + f.added, 0);
     const removed = files.reduce((n, f) => n + f.removed, 0);
     return files.length
-      ? "A → B · " +
-          files.map((f) => f.file.toUpperCase()).join("、") +
-          " · +" +
-          added +
-          " / −" +
-          removed +
-          " 行"
+      ? "A → B · " + files.length + " 个文件" + " · +" + added + " / −" + removed + " 行"
       : "A、B 源码一致";
   }, [before, after]);
   const [id, setId] = useState(recipes[0]?.id);

@@ -1,8 +1,8 @@
 import type { AppCode, Check } from "./preview";
 import type { Version } from "./types";
 import type { Recipe, Step } from "./studio-bridge";
+import { sourceFiles } from "./project-files.ts";
 
-export const files = ["html", "css", "js"] as const;
 export type Line = { text: string; left?: number; right?: number };
 const split = (s: string) => (s ? s.replace(/\r\n/g, "\n").split("\n") : []);
 
@@ -49,8 +49,18 @@ export function diffLines(before: string, after: string): Line[] {
 }
 
 export function changes(before: AppCode, after: AppCode) {
-  return files.map((file) => {
-    const rows = diffLines(before[file], after[file]);
+  const left = sourceFiles(before);
+  const right = sourceFiles(after);
+  // Across a migration, match the old stylesheet to its new path. Mark the
+  // replaced HTML/JS and the new JSX/logic separately rather than diffing a bundle.
+  if (!!before.react !== !!after.react) {
+    const legacy = before.react ? right : left;
+    legacy["src/styles.css"] = legacy.css;
+    delete legacy.css;
+  }
+  const paths = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return Array.from(paths, (file) => {
+    const rows = diffLines(left[file] ?? "", right[file] ?? "");
     return {
       file,
       rows,
@@ -87,12 +97,7 @@ export function versionTree(versions: Version[]): Branch[] {
 }
 
 type LogEntry = { at: string; service: string; requestId: string; status: number; ms: number };
-const entry = (
-  second: number,
-  requestId: string,
-  status: number,
-  service = "checkout",
-): LogEntry => ({
+const entry = (second: number, requestId: string, status: number, service = "checkout"): LogEntry => ({
   at: "2026-05-03T09:00:0" + second + "Z",
   service,
   requestId,
@@ -158,7 +163,9 @@ export function commonCases(a: Version, b: Version, pair: AppCode[]): Recipe[] {
     pair.length === 2 &&
     pair.every((c) =>
       ["plus", "coupon", "total", "subtotal", "discount"].every((key) =>
-        c.html.includes('data-testid="' + key + '"'),
+        new RegExp(`data-testid\\s*=\\s*["']${key}["']`).test(
+          c.react ? c.react.app + "\n" + c.react.view : c.html,
+        ),
       ),
     );
   if (coffee)

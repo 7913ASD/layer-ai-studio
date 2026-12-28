@@ -1,3 +1,4 @@
+import { patchJSX } from "./jsx-edit.ts";
 import { previewDocument, validateCode, type AppCode, type Check } from "./preview";
 
 export type Target = { selector: string; label: string };
@@ -133,7 +134,10 @@ export function draftCSS(draft: Draft) {
 export function applyDraft(code: AppCode, draft: Draft): AppCode {
   let html = code.html;
   const changes = draft.edits.filter((e) => e.text !== undefined);
-  if (changes.length) {
+  let react = code.react;
+  if (changes.length && react) {
+    react = patchJSX(react, changes);
+  } else if (changes.length) {
     // Only parse in inert template contents. Do not copy the running app's DOM,
     // JS-created nodes, user input or preview instrumentation into saved HTML.
     const template = document.createElement("template");
@@ -182,7 +186,7 @@ export function applyDraft(code: AppCode, draft: Draft): AppCode {
       html = patched || expected;
     }
   }
-  const next = { ...code, html, css: code.css + draftCSS(draft) };
+  const next = { ...code, ...(react ? { react } : {}), html, css: code.css + draftCSS(draft) };
   if (html.length > 36000 || next.css.length > 36000 || JSON.stringify(next).length > 48000)
     throw Error("修改后源码过长，请减少改动。");
   const check = validateCode(next)[0];
@@ -364,7 +368,9 @@ const bootstrap = String.raw`
    if(el.checked!==step.checked)throw Error("开关状态未生效")
   }else{
    if(!el.matches(step.kind==="select"?"select":"input,textarea")||el.readOnly||privateValue(step.value))throw Error("输入框已改变或不支持该值")
-   el.value=step.value
+   const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value")?.set
+   if(setter)setter.call(el,step.value)
+   else el.value=step.value
    if(el.value!==step.value)throw Error("该选项或输入值不可用")
    for(const type of ["input","change"])el.dispatchEvent(new Event(type,{bubbles:true}))
   }
@@ -468,7 +474,8 @@ export function connectCanvas(
   const capture =
     '<script>document.currentScript.remove();window.dispatchEvent(new Event("layer-static"))</script>';
   let doc = previewDocument(code).replace("<style>", () => start + "<style>");
-  if (mode === "edit")
+  if (mode === "edit" && code.react) doc = doc.replace("</body>", () => capture + "</body>");
+  else if (mode === "edit")
     doc = doc.replace(
       "<body>" + code.html + "<script>",
       () => "<body>" + code.html + capture + "<script>",

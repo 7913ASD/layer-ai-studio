@@ -38,27 +38,76 @@
       "minLength": 1
     },
     "payload": {
-      "type": "object",
-      "required": [
-        "html",
-        "css",
-        "js"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "html": {
-          "type": "string",
-          "minLength": 1
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "html",
+            "css",
+            "js"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "html": {
+              "type": "string",
+              "minLength": 1
+            },
+            "css": {
+              "type": "string",
+              "minLength": 1
+            },
+            "js": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         },
-        "css": {
-          "type": "string",
-          "minLength": 1
-        },
-        "js": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "required": [
+            "html",
+            "css",
+            "js",
+            "react"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "html": {
+              "const": ""
+            },
+            "js": {
+              "const": ""
+            },
+            "css": {
+              "type": "string",
+              "minLength": 1
+            },
+            "react": {
+              "type": "object",
+              "required": [
+                "app",
+                "view",
+                "logic"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "app": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "view": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "logic": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
         }
-      }
+      ]
     }
   }
 }

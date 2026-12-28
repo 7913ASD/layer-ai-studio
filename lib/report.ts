@@ -12,7 +12,14 @@ export function report(run: Run, versionId?: string, code?: AppCode | null) {
         kind: "webapp",
         parentId: run.base,
         runId: run.id,
-        payload: { html: code.html, css: code.css, js: code.js },
+        payload: {
+          html: code.html,
+          css: code.css,
+          js: code.js,
+          ...(code.react && {
+            react: { app: code.react.app, view: code.react.view, logic: code.react.logic },
+          }),
+        },
       }
     : null;
   return {

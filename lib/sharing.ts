@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { codeBody } from "./acceptance";
 import { gallery } from "./gallery";
 import { validateCode, type AppCode } from "./preview";
 import type { Scenario } from "./types";
@@ -38,11 +39,10 @@ async function readShared(db: D1Database, token: string): Promise<Source | null>
     .bind(token)
     .first<Omit<Source, "code"> & { code: string }>();
   if (!row) return null;
-  // Keep an explicit allowlist even if the stored code format gains more fields.
-  const { html, css, js } = JSON.parse(row.code);
-  const code = { html, css, js };
-  if (validateCode(code).some((check) => check.status !== "pass")) return null;
-  return { ...row, code };
+  // The schema strips metadata both on the snapshot and inside React modules.
+  const code = codeBody.safeParse(JSON.parse(row.code));
+  if (!code.success || validateCode(code.data).some((check) => check.status !== "pass")) return null;
+  return { ...row, code: code.data };
 }
 
 async function remix(db: D1Database, owner: string, data: unknown) {

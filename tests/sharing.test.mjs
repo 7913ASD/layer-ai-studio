@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { gallery } from "../lib/gallery.ts";
 import { validateCode } from "../lib/preview.ts";
@@ -115,9 +114,14 @@ test("指定版本默认私有，只有所有者能分享、切换和撤销。�
   sql
     .prepare("UPDATE runs SET prompt='private', checks='[{}]',timeline='[{}]' WHERE project=?")
     .run(project.id);
-  sql
-    .prepare("UPDATE versions SET code=? WHERE id=?")
-    .run(JSON.stringify({ ...first.code, prompt: "private" }), project.current);
+  sql.prepare("UPDATE versions SET code=? WHERE id=?").run(
+    JSON.stringify({
+      ...first.code,
+      prompt: "private",
+      react: { ...first.code.react, metadata: "private" },
+    }),
+    project.current,
+  );
   sql
     .prepare(
       "INSERT INTO versions(id,project,runId,seq,code,scenario,summary,created) VALUES(?,?,?,2,?,'generic','private',?)",
@@ -169,7 +173,11 @@ test("Remix 后可以手动保存新版本，不修改原作品也不消耗模�
   const clone = await guest(remix, { shareId: share.id }, 201);
   const path = "projects/" + clone.id;
   const { code } = await guest(path);
-  const next = { ...code, html: code.html.replace("燕麦拿铁", "冰燕麦拿铁") };
+  const next = {
+    ...code,
+    react: { ...code.react, view: code.react.view.replace("燕麦拿铁", "冰燕麦拿铁") },
+  };
+  assert.notEqual(next.react.view, code.react.view);
   const run = await guest(path + "/runs", {
     mode: "manual",
     requestId: crypto.randomUUID(),
@@ -207,38 +215,43 @@ test("Remix 只接受可信样例或有效链接，项目达到上限不会留�
     assert.equal(sql.prepare("SELECT count(*) AS n FROM " + table).get().n, 30);
 });
 
-// Exercise only our authored gallery fixture, never generated/shared application code.
-test("精选示例通过资源检查，燕麦拿铁减回一杯后取消满减且再次加杯不会自动用券", () => {
-  for (const item of gallery) assert.ok(validateCode(item.code).every((c) => c.status === "pass"));
+test("旧快照可以继续只读分享和复制，含缺失组件的 React 快照不会回退到 HTML", async (t) => {
+  const { owner, guest, sql } = setup(t);
+  const project = await owner(remix, { sampleId: "coffee" }, 201);
+  const { share } = await owner("shares/manage/" + project.id, { versionId: project.current });
+  const old = { html: "<h1>历史</h1>", css: "h1{}", js: "void 0" };
+  const replace = sql.prepare("UPDATE versions SET code=? WHERE id=?");
+  replace.run(JSON.stringify(old), project.current);
+  assert.deepEqual((await guest("shares/" + share.id)).code, old);
+  const copy = await guest(remix, { shareId: share.id }, 201);
+  assert.deepEqual((await guest("projects/" + copy.id)).code, old);
+  replace.run(JSON.stringify({ ...old, react: {} }), project.current);
+  await guest("shares/" + share.id, undefined, 404);
+  await guest(remix, { shareId: share.id }, 404);
+});
+
+// Import only our authored fixture, never a generated or shared application.
+test("精选示例通过资源检查，燕麦拿铁减回一杯后取消满减且再次加杯不会自动用券", async () => {
+  for (const item of gallery) {
+    assert.ok(item.code.react);
+    assert.ok(
+      validateCode(item.code).every((c) => c.status === "pass"),
+      item.id,
+    );
+  }
   const { code } = gallery.find((s) => s.id === "coffee");
-  const nodes = Object.fromEntries(
-    Array.from(code.html.matchAll(/(?:data-testid|id)="([^"]+)"/g), ([, key]) => [
-      key,
-      {
-        setAttribute(name, value) {
-          this[name] = value;
-        },
-      },
-    ]),
+  const { bill, updateOrder } = await import(
+    "data:text/javascript;base64," + Buffer.from(code.react.logic).toString("base64")
   );
-  runInNewContext(
-    code.js,
-    {
-      document: {
-        getElementById: (key) => nodes[key],
-        querySelector: (selector) => nodes[selector.split('"')[1]],
-      },
-    },
-    { timeout: 1000 },
-  );
-  const read = () => [nodes.total.textContent, nodes.coupon.disabled, nodes.coupon["aria-pressed"]];
-  assert.deepEqual(read(), ["¥25", true, "false"]);
-  nodes.plus.onclick();
-  assert.deepEqual(read(), ["¥50", false, "false"]);
-  nodes.coupon.onclick();
-  assert.deepEqual(read(), ["¥40", false, "true"]);
-  nodes.minus.onclick();
-  assert.deepEqual(read(), ["¥25", true, "false"]);
-  nodes.plus.onclick();
-  assert.deepEqual(read(), ["¥50", false, "false"]);
+  let order = { qty: 1, applied: false, ordered: false };
+  const read = () => [bill(order).total, bill(order).eligible, order.applied];
+  assert.deepEqual(read(), [25, false, false]);
+  order = updateOrder(order, "plus");
+  assert.deepEqual(read(), [50, true, false]);
+  order = updateOrder(order, "coupon");
+  assert.deepEqual(read(), [40, true, true]);
+  order = updateOrder(order, "minus");
+  assert.deepEqual(read(), [25, false, false]);
+  order = updateOrder(order, "plus");
+  assert.deepEqual(read(), [50, true, false]);
 });

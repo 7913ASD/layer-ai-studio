@@ -693,3 +693,259 @@ dialog.lx-dialog {
   color: var(--muted);
   white-space: nowrap;
 }
+
+/* The file tree yields to a path picker when the workspace is narrow. */
+.lx-sourceBody {
+  container: source / inline-size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.lx-sourceMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.lx-files {
+  flex: 0 0 197px;
+  overflow: auto;
+  border-right: 1px solid #303a54;
+  padding: 0 9px 14px;
+  background: #181f32;
+  font-size: 14px;
+}
+.lx-filesTitle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 49px;
+  padding-left: 8px;
+  color: #eef4ff;
+  font-weight: 570;
+}
+.lx-filesTitle small {
+  color: #c4d4f3;
+  background: #2b3853;
+  padding: 0 6px;
+  border-radius: 5px;
+}
+.lx-files button,
+.lx-folder {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 8px;
+  width: 100%;
+  border-radius: 6px;
+  color: #c3cee6;
+}
+.lx-files button:hover {
+  background: #24304a;
+}
+.lx-files button[aria-current="true"] {
+  color: #fff;
+  background: #304573;
+}
+.lx-files .lucide {
+  width: 16px;
+  height: 16px;
+  color: #94cbff;
+}
+.lx-files .lx-ext-js,
+.lx-files .lx-ext-json {
+  color: #ffd592;
+}
+.lx-files .lx-ext-css {
+  color: #c8acff;
+}
+.lx-folder .lucide {
+  color: #9daece;
+}
+.lx-children {
+  margin-left: 15px;
+  border-left: 1px solid #344160;
+  padding-left: 5px;
+}
+.lx-pathPicker {
+  display: none;
+  align-items: center;
+  min-width: 0;
+  position: relative;
+}
+.lx-pathPicker select {
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  appearance: none;
+  padding: 6px 22px 6px 0;
+  color-scheme: dark;
+  background: transparent;
+  cursor: pointer;
+}
+.lx-pathPicker svg {
+  position: absolute;
+  right: 0;
+  pointer-events: none;
+}
+.lx-sourceFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid #303a54;
+  color: #acbddc;
+  font-size: 13px;
+  padding: 9px 15px;
+}
+.lx-sourceFoot code {
+  color: #a2e7d0;
+}
+.lx-sourceFoot svg {
+  width: 16px;
+}
+@container source (max-width: 640px) {
+  .lx-files,
+  .lx-path {
+    display: none;
+  }
+  .lx-pathPicker {
+    display: flex;
+  }
+  .lx-sourceMain .file {
+    padding-inline: 11px;
+    gap: 6px;
+  }
+  .lx-sourceMain .file button {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+  .lx-sourceMain pre {
+    padding: 12px 10px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 400px) {
+  .lx-sourceFoot {
+    padding: 8px 10px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+.file .lx-editButton + button {
+  margin-left: 0;
+}
+@container source (max-width: 480px) {
+  .file .lx-editButton span {
+    display: none;
+  }
+  .lx-sourceMain .file > svg {
+    display: none;
+  }
+}
+
+dialog.lx-editDialog {
+  width: min(980px, 96vw);
+  height: min(800px, 90dvh);
+  max-height: none;
+  overflow: hidden;
+}
+.lx-editDialog .lx-heading {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 14px 18px;
+}
+.lx-editDialog .lx-heading small {
+  margin: 0;
+}
+.lx-editTabs {
+  display: flex;
+  background: #20293e;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.lx-editTabs button {
+  min-height: 42px;
+  padding: 0 17px;
+  color: #b8c8e7;
+  gap: 6px;
+  border-top: 2px solid transparent;
+}
+.lx-editTabs button[aria-pressed="true"] {
+  color: white;
+  background: #141a2a;
+  border-color: #82a8ff;
+}
+.lx-editTabs button:focus-visible {
+  outline-offset: -3px;
+}
+.lx-editTabs button span {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #92e8c9;
+}
+.lx-editor {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  background: #141a2a;
+  color: #e6eeff;
+  caret-color: #91e4c5;
+  padding: 18px;
+  font:
+    14px/1.7 ui-monospace,
+    SFMono-Regular,
+    monospace;
+  tab-size: 2;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+.lx-editor:focus {
+  outline: 2px solid #5065a1;
+}
+.lx-editError {
+  color: #ad3328;
+  background: #fff2ee;
+  padding: 10px 16px;
+  font-size: 14px;
+  max-height: 18dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.lx-editActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+}
+.lx-editActions small {
+  margin-right: auto;
+}
+.lx-editActions .primary {
+  font-size: 14px;
+  min-height: 38px;
+  padding: 0 13px;
+  border-radius: 9px;
+}
+@media (max-width: 520px) {
+  .lx-editTabs button {
+    flex: 1;
+    padding: 0 6px;
+    font-size: 13px;
+    gap: 3px;
+  }
+  .lx-editActions {
+    padding: 9px;
+    gap: 2px;
+  }
+  .lx-editor {
+    font-size: 16px;
+    padding: 12px;
+  }
+}

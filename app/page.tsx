@@ -36,7 +36,8 @@ import {
 } from "lucide-react";
 import { Mark, Picture, Waves } from "@/components/art";
 import { suggested, followUp, useStudio, type Studio } from "@/lib/use-studio";
-import { previewDocument, type AppCode } from "@/lib/preview";
+import type { AppCode } from "@/lib/preview";
+import { projectZip } from "@/lib/project-files";
 import type { Run, Scenario, Version } from "@/lib/types";
 import { report } from "@/lib/report";
 import { Gallery, PublicApp, ShareModal } from "@/components/Sharing";
@@ -115,9 +116,8 @@ function Help({ close }: { close: () => void }) {
           从描述开始
         </h3>
         <p>
-          告诉 Layer
-          谁来用、能做什么、喜欢什么风格。点击示例可以先填入需求，再编辑或发送。当前支持自包含的
-          HTML、CSS 和 JavaScript 小应用。
+          告诉 Layer 谁来用、能做什么、喜欢什么风格。点击示例可以先填入需求，再编辑或发送。AI
+          会生成多文件 React 项目。
         </p>
         <h3>
           <ListChecks />
@@ -139,12 +139,21 @@ function Help({ close }: { close: () => void }) {
           Cookie 或换设备会失去入口。预览中输入的临时数据不会随版本保存。
         </p>
         <h3>
+          <DownloadIcon />
+          在本地运行
+        </h3>
+        <p>
+          在「源码」中直接修改组件、逻辑和样式，通过验收后保存为新版本。点击「导出 React
+          ZIP」，解压后检查源码，用 Node.js 22.12 或更新版本依次运行 <code>npm install</code> 和{" "}
+          <code>npm run dev</code>。旧版 HTML 项目可先点击「升级 React」，确认并发送需求后生成新版本。
+        </p>
+        <h3>
           <Box />
           数据和额度
         </h3>
         <p>
-          需求、用于追改的代码和必要的修复反馈会发送给 DeepSeek。导出的 HTML
-          脱离了预览沙箱，运行前请检查源码。请只使用虚构数据，勿粘贴密钥或内部日志。预览限制外部网络访问。每
+          需求、用于追改的代码和必要的修复反馈会发送给
+          DeepSeek。导出的项目脱离了预览沙箱，运行前请检查源码。请只使用虚构数据，勿粘贴密钥或内部日志。预览限制外部网络访问。每
           10 分钟最多 5 次模型调用，自动修复也会计入。双方案占 2
           次，只保存你选中的版本。全站另有总量限制。
         </p>
@@ -352,7 +361,7 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
                 </svg>
               </span>
             </h1>
-            <p>描述你的需求，让 AI 编写、运行并检查应用。</p>
+            <p>描述你的需求，让 AI 生成、运行并检查多文件 React 应用。</p>
           </div>
           <Composer
             key={s.failed || choice}
@@ -403,8 +412,8 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
     </div>
   );
 }
-function downloadFile(name: string, content: string, mime: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: mime + ";charset=utf-8" }));
+function downloadFile(name: string, content: BlobPart, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -433,14 +442,10 @@ function Checks({
     <div className="checkList">
       <div className="reportHead">
         <h2>检查结果 {record.artifact && "· v" + active?.seq}</h2>
-        {run.mode === "remix" ? (
-          record.artifact && code ? (
-            <Download code={code} />
-          ) : null
-        ) : (
+        {run.mode !== "remix" && (
           <button className="borderBtn" onClick={save}>
             <DownloadIcon />
-            {record.artifact ? "导出源码与检查" : "导出检查"}
+            {record.artifact ? "导出含源码的检查记录" : "导出检查"}
             <small>JSON</small>
           </button>
         )}
@@ -503,12 +508,20 @@ function Checks({
 }
 function Download({ code }: { code: AppCode }) {
   const save = () => {
-    downloadFile("layer-app.html", previewDocument(code), "text/html");
+    downloadFile("layer-react-app.zip", new Uint8Array(projectZip(code)), "application/zip");
   };
   return (
-    <IconButton label="下载 HTML 源码" click={save}>
+    <button
+      className="exportProject"
+      aria-label="导出 React 项目 ZIP"
+      title="导出 React + Vite 工程，解压后运行 npm install 和 npm run dev"
+      onClick={save}
+    >
       <DownloadIcon />
-    </IconButton>
+      <span>
+        导出 <span className="exportTech">React </span>ZIP
+      </span>
+    </button>
   );
 }
 function ChatTurn({
@@ -533,7 +546,14 @@ function ChatTurn({
         Layer{" "}
         {run.mode && run.mode !== "model" && (
           <span className="vtag">
-            {{ manual: "点选编辑", race: "双方案", merge: "合并", remix: "副本" }[run.mode]}
+            {
+              {
+                manual: run.prompt.startsWith("编辑源码 · ") ? "源码编辑" : "点选编辑",
+                race: "双方案",
+                merge: "合并",
+                remix: "副本",
+              }[run.mode]
+            }
           </span>
         )}
         {run.attempt > 1 && <span className="vtag">修复 1 次</span>}
@@ -625,9 +645,9 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
     setComparing(compare);
     setHistory(true);
   }
-  function persist(draft: AppCode, note: string) {
+  function persist(draft: AppCode, note: string, source = false) {
     setMode("preview");
-    setPanel("preview");
+    setPanel(source ? "code" : "preview");
     setPin(null);
     setMobileChat(false);
     setReference(undefined);
@@ -891,7 +911,20 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                   </IconButton>
                 </>
               )}
-              {code && <Download code={code} />}
+              {code?.react ? (
+                <Download code={code} />
+              ) : code && !s.selected ? (
+                <button
+                  className="exportProject"
+                  disabled={busy}
+                  title="预填升级需求，发送后生成可导出的 React 项目"
+                  onClick={() =>
+                    ask("请将当前 HTML 应用升级为多文件 React 项目，保留现有布局、交互与功能。")
+                  }
+                >
+                  <Sparkles /> 升级 React
+                </button>
+              ) : null}
               <IconButton label={wide ? "退出展开" : "展开工作区"} click={() => setWide(!wide)}>
                 {wide ? <Minimize2 /> : <Expand />}
               </IconButton>
@@ -972,7 +1005,22 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
               </div>
             )}
           </div>
-          {panel === "code" && code && <SourceView code={code} />}
+          {panel === "code" && code && (
+            <SourceView
+              key={active?.id}
+              code={code}
+              save={
+                s.selected
+                  ? undefined
+                  : {
+                      last,
+                      phase: s.phase,
+                      error: s.error,
+                      onSave: (draft, note) => persist(draft, note, true),
+                    }
+              }
+            />
+          )}
           {panel === "checks" && diagnostics && (
             <Checks
               isHistorical={!!s.selected}

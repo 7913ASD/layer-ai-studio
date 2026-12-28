@@ -1,6 +1,6 @@
 # Layer 产物与检查报告协议 v1
 
-工作台 v2 仍使用 `schemaVersion: 1`。在「检查」中点「导出源码与检查」。只有当前查看的版本和检查所属候选一致，且运行状态为 `ready`，才附带源码。其余情况可以「导出检查」，报告中的 `artifact` 为 `null`。
+工作台 v3.0.0 扩展了 `payload` 的可选结构，沿用 `schemaVersion: 1`。在「检查」中点「导出含源码的检查记录」。只有当前查看的版本和检查所属候选一致，且运行状态为 `ready`，才附带源码。其余情况可以「导出检查」，报告中的 `artifact` 为 `null`。
 
 ```bash
 npm run verify -- docs/sample-report.json
@@ -14,8 +14,13 @@ npm run verify -- /path/to/layer-report.json
 | 对象 | 关键字段与语义 |
 | --- | --- |
 | [导出包](../lib/report.ts) | `runId` 标识一次运行，`attempt` 标识最后一次尝试，`artifactId` 指向对应候选。另含运行状态、场景、模型返回的 token 合计、耗时、可选产物及各次检查 |
-| [Artifact](artifact.schema.json) | `kind` 为 `webapp`，`id` 是保存的候选 ID，`parentId` 是基准版本 ID，首版为 `null`。`payload` 只含 HTML、CSS、JS 三段源码 |
+| [Artifact](artifact.schema.json) | `kind` 为 `webapp`，`id` 是保存的候选 ID，`parentId` 是基准版本 ID，首版为 `null`。`payload` 保存该快照的应用源码 |
 | [Check](check.schema.json) | 每项绑定 `runId`、`artifactId`、`attempt`。来源为 `server`、`browser` 或 `fixture`。结果为 `pass`、`fail` 或 `unknown`。可附预期、实测值，`evidenceRefs` 当前为空数组 |
+
+[产物协议](artifact.schema.json)通过 `oneOf` 区分两种互斥的源码结构。
+
+- **React 工程**　`react.app`、`react.view`、`react.logic`、`css` 分别对应 `src/App.jsx`、`src/components/View.jsx`、`src/logic.js`、`src/styles.css`。四项必填，`html` 和 `js` 固定为空字符串。报告只附版本源码，要取得入口和构建配置，请用「导出 React ZIP」。
+- **旧快照**　保留非空 `html`、`css`、`js`，没有 `react` 字段。新的校验器兼容历史报告，旧版校验器需要更新协议才能读取 React 载荷。
 
 以咖啡点单为例，录制回放的来源是 `browser`，规则名为「录制 · 用例 ID」，预期和实测值可同时为 `¥25`。导出包不含完整录制步骤、会话 Cookie 或对话，但源码、观测及报错里仍可能出现用户输入。对外提供前请审阅。
 

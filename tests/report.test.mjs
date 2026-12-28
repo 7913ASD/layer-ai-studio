@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { snapshot } from "./fixtures/react-project.mjs";
 import { report } from "../lib/report.ts";
 import { verify } from "../scripts/verify.mjs";
 
@@ -40,7 +41,11 @@ test("录制验收的预期和实际结果需要一致，报告缺失用例时�
   ])
     assert.throws(() => verify({ ...data, ...patch }), /录制/);
 });
-const code = { html: "<button>点我</button>", css: "button{}", js: 'throw Error("must not execute")' };
+const code = {
+  html: "<button>点我</button>",
+  css: "button{}",
+  js: 'throw Error("must not execute")',
+};
 test("仅导出对应版本及检查，修复后忽略上次失败", () => {
   const record = report(run, "demo", code);
   assert.deepEqual(record.artifact.payload, code);
@@ -59,4 +64,25 @@ test("错误关联、缺失检查或未知观测都不能作为通过凭证", ()
   ])
     assert.throws(() => verify({ ...record, ...patch }));
   assert.equal(verify(report({ ...run, state: "failed" })).passed, false);
+});
+
+test("多文件报告可信投影保留 React 模块，离线校验拒绝缺失文件和混合格式", () => {
+  const code = snapshot();
+  const record = report(run, "demo", {
+    ...code,
+    title: "private",
+    react: { ...code.react, reference: "private" },
+  });
+  assert.deepEqual(record.artifact.payload, code);
+  assert.doesNotMatch(JSON.stringify(record), /private|never-export/);
+  assert.equal(verify(record).passed, true);
+  for (const payload of [
+    { ...code, html: "<main>旧稿</main>" },
+    { ...code, js: "void 0" },
+    { ...code, css: "" },
+    { ...code, react: { ...code.react, view: undefined } },
+    { ...code, react: { ...code.react, logic: "" } },
+    { ...code, react: { ...code.react, extra: "unexpected" } },
+  ])
+    assert.throws(() => verify({ ...record, artifact: { ...record.artifact, payload } }), /产物/);
 });

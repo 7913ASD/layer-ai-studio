@@ -21,33 +21,12 @@ const cup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 244" fill=
 </svg>`;
 
 const coffee: AppCode = {
-  html: `<main>
-  <div class="art">${cup}</div>
-  <section>
-    <small>角落咖啡　/　CORNER COFFEE</small>
-    <h1>燕麦拿铁</h1>
-    <p>中度烘焙 · 榛果与焦糖风味</p>
-    <div class="line order">
-      <b id="price"></b>
-      <div class="stepper">
-        <button data-testid="minus" aria-label="减少一杯">−</button>
-        <output data-testid="qty"></output>
-        <button data-testid="plus" aria-label="增加一杯">+</button>
-      </div>
-    </div>
-    <button data-testid="coupon" class="line ticket" aria-pressed="false">
-      <b id="offer"></b><span id="hint"></span>
-    </button>
-    <div class="line"><span>商品小计</span><span data-testid="subtotal"></span></div>
-    <div class="line"><span>优惠</span><span data-testid="discount"></span></div>
-    <div class="line bill"><strong>应付</strong><output data-testid="total"></output></div>
-    <button class="confirm" data-testid="order">模拟下单</button>
-    <p id="receipt" role="status"></p>
-  </section>
-</main>`,
+  html: "",
+  js: "",
   css: `*{box-sizing:border-box}
 body{margin:0;display:grid;place-items:center;min-height:100vh;background:#eee9d9;color:#153f34;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-main{width:min(100%,820px);display:grid;grid-template-columns:43% 1fr;overflow:hidden;background:#fffcf3;border-radius:24px;box-shadow:0 15px 45px #3c382119}
+#root{width:min(100%,820px)}
+main{width:100%;display:grid;grid-template-columns:43% 1fr;overflow:hidden;background:#fffcf3;border-radius:24px;box-shadow:0 15px 45px #3c382119}
 .art{background:#f8a17b;display:grid;place-items:center;position:relative}
 .art:after{content:"";position:absolute;inset:auto 0 0;height:40px;background:conic-gradient(#fff6df 25%,#e37758 0 50%,#fff6df 0 75%,#e37758 0) 0 0/40px 40px}
 svg{width:85%;max-height:300px}
@@ -75,35 +54,98 @@ button:focus-visible{outline:3px solid #436bdd;outline-offset:3px}
 .confirm{width:100%;background:#153f34;color:#fffcf3;border-radius:12px;padding:12px;font-weight:700}
 .confirm:hover,.stepper button:hover:enabled{background:#2b624f}
 #receipt{text-align:center;min-height:21px;margin-top:7px;color:#205340}
-@media(max-width:640px){main{grid-template-columns:1fr;border-radius:0;max-width:440px}svg{height:clamp(105px,22vh,190px);margin:8px 0 26px}.art:after{height:18px;background-size:36px 36px}section{padding-top:14px}h1{font-size:26px;margin:3px 0}.order{margin:12px 0}.ticket{margin-bottom:12px}}`,
-  js: `const price = 25, threshold = 40, saving = 10;
-const el = key => document.querySelector('[data-testid="' + key + '"]');
-let qty = 1, applied = false;
-const money = n => '¥' + n;
-document.getElementById('price').textContent = money(price) + ' / 杯';
-document.getElementById('offer').textContent = '满 ' + threshold + ' 减 ' + saving;
-function render() {
+@media(max-width:640px){#root{max-width:440px}main{grid-template-columns:minmax(0,1fr);border-radius:0}svg{height:clamp(105px,22vh,190px);margin:8px 0 26px}.art:after{height:18px;background-size:36px 36px}section{padding-top:14px}h1{font-size:26px;margin:3px 0}.order{margin:12px 0}.ticket{margin-bottom:12px}}`,
+  react: {
+    app: `import React, { useState } from "react";
+import View from "./components/View.jsx";
+import { bill, updateOrder } from "./logic.js";
+
+export default function App() {
+  const [order, setOrder] = useState({ qty: 1, applied: false, ordered: false });
+  const dispatch = action => setOrder(current => updateOrder(current, action));
+
+  return <View order={order} bill={bill(order)} dispatch={dispatch} />;
+}
+`,
+    view: `import React from "react";
+
+const money = n => "¥" + n;
+
+function Cup() {
+  return (
+    ${cup.replaceAll("stroke-width", "strokeWidth").replaceAll("stroke-linejoin", "strokeLinejoin").replaceAll("stroke-linecap", "strokeLinecap").replaceAll("\n", "\n    ")}
+  );
+}
+
+export default function View({ order, bill, dispatch }) {
+  const { qty, applied, ordered } = order;
+  const { price, threshold, saving, subtotal, eligible, discount, total } = bill;
+
+  return (
+    <main>
+      <div className="art"><Cup /></div>
+      <section>
+        <small>角落咖啡　/　CORNER COFFEE</small>
+        <h1>燕麦拿铁</h1>
+        <p>中度烘焙 · 榛果与焦糖风味</p>
+        <div className="line order">
+          <b id="price">{money(price)} / 杯</b>
+          <div className="stepper">
+            <button data-testid="minus" aria-label="减少一杯"
+              disabled={qty <= 1} onClick={() => dispatch("minus")}>−</button>
+            <output data-testid="qty">{qty}</output>
+            <button data-testid="plus" aria-label="增加一杯"
+              disabled={qty >= 99} onClick={() => dispatch("plus")}>+</button>
+          </div>
+        </div>
+        <button data-testid="coupon" className="line ticket" aria-pressed={applied}
+          disabled={!eligible} onClick={() => dispatch("coupon")}>
+          <b id="offer">满 {threshold} 减 {saving}</b>
+          <span id="hint">
+            {!eligible ? "还差 " + money(threshold - subtotal) : applied ? "已用券 · 取消" : "使用优惠券"}
+          </span>
+        </button>
+        <div className="line">
+          <span>商品小计</span><span data-testid="subtotal">{money(subtotal)}</span>
+        </div>
+        <div className="line">
+          <span>优惠</span><span data-testid="discount">{discount > 0 && "−"}{money(discount)}</span>
+        </div>
+        <div className="line bill">
+          <strong>应付</strong><output data-testid="total">{money(total)}</output>
+        </div>
+        <button className="confirm" data-testid="order" onClick={() => dispatch("order")}>
+          模拟下单
+        </button>
+        <p id="receipt" role="status">
+          {ordered && "已模拟下单 · " + qty + " 杯 · " + money(total) + "，未扣款"}
+        </p>
+      </section>
+    </main>
+  );
+}
+`,
+    logic: `const price = 25;
+const threshold = 40;
+const saving = 10;
+
+export function bill({ qty, applied }) {
   const subtotal = price * qty;
   const eligible = subtotal >= threshold;
-  if (!eligible) applied = false;
-  el('minus').disabled = qty <= 1;
-  el('plus').disabled = qty >= 99;
-  el('qty').textContent = qty;
-  el('coupon').disabled = !eligible;
-  el('coupon').setAttribute('aria-pressed', String(applied));
-  document.getElementById('hint').textContent = !eligible ? '还差 ' + money(threshold - subtotal) : applied ? '已用券 · 取消' : '使用优惠券';
-  el('subtotal').textContent = money(subtotal);
-  el('discount').textContent = applied ? '−' + money(saving) : money(0);
-  el('total').textContent = money(subtotal - (applied ? saving : 0));
-  document.getElementById('receipt').textContent = '';
+  const discount = eligible && applied ? saving : 0;
+  return { price, threshold, saving, subtotal, eligible, discount, total: subtotal - discount };
 }
-el('plus').onclick = () => { if (qty < 99) qty++; render(); };
-el('minus').onclick = () => { if (qty > 1) qty--; render(); };
-el('coupon').onclick = () => { applied = !applied; render(); };
-el('order').onclick = () => {
-  document.getElementById('receipt').textContent = '已模拟下单 · ' + qty + ' 杯 · ' + el('total').textContent + '，未扣款';
-};
-render();`,
+
+export function updateOrder(order, action) {
+  if (action === "order") return { ...order, ordered: true };
+  const delta = action === "plus" ? 1 : action === "minus" ? -1 : 0;
+  const qty = Math.min(99, Math.max(1, order.qty + delta));
+  const wantsCoupon = action === "coupon" ? !order.applied : order.applied;
+  // Crossing back below the threshold cancels the coupon until the next explicit click.
+  return { qty, applied: bill({ qty }).eligible && wantsCoupon, ordered: false };
+}
+`,
+  },
 };
 
 const blossom = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 320" role="img" aria-label="几何花朵">
@@ -116,25 +158,12 @@ const blossom = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 
 </svg>`;
 
 const garden: AppCode = {
-  html: `<main>
-  <div class="art">${blossom.replace(/<g id="flower">.*<\/g>/, '<g id="flower"></g>')}</div>
-  <section>
-    <small>BLOOM　/　01</small>
-    <h1>万花工坊</h1>
-    <p>旋转花瓣，设计一枚属于你的花纹。</p>
-    <div class="swatches" aria-label="选择配色">
-      <button data-testid="violet">晚霞</button>
-      <button data-testid="mint">青柠</button>
-      <button data-testid="peach">杏桃</button>
-    </div>
-    <label>花瓣数 <output id="count"></output><input data-testid="petals" type="range" min="5" max="26" value="12"></label>
-    <label>倾斜角度 <output id="angle"></output><input data-testid="twist" type="range" min="-50" max="50" value="18"></label>
-    <button id="shuffle" data-testid="shuffle">✳　换一朵</button>
-  </section>
-</main>`,
+  html: "",
+  js: "",
   css: `*{box-sizing:border-box}
 body{margin:0;font:15px/1.5 system-ui,sans-serif;display:grid;min-height:100vh;place-items:center;color:#222043;background:#eeeefa}
-main{background:#fff;display:grid;width:min(100%,860px);grid-template-columns:53% 1fr;border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #382d7b13}
+#root{width:min(100%,860px)}
+main{background:#fff;display:grid;width:100%;grid-template-columns:53% 1fr;border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #382d7b13}
 .art{display:grid;place-items:center;background:var(--paper);transition:background .3s}
 svg{width:96%;max-height:450px}
 section{padding:clamp(20px,4vw,42px)}
@@ -152,45 +181,109 @@ input{display:block;width:100%;margin:5px 0 0;accent-color:#39335e;height:24px;c
 #shuffle{margin-top:23px;width:100%;background:#252342;color:#fff;font-size:15px;padding:11px 0}
 #shuffle:before{display:none}
 #shuffle:hover{background:#473c72}
-@media(max-width:660px){main{grid-template-columns:1fr;border-radius:0;max-width:455px}svg{height:clamp(170px,38vh,320px)}h1{font-size:26px;margin-top:2px}label,#shuffle{margin-top:12px}p{margin-bottom:13px}}`,
-  js: `const palettes = [
-  ['#6557dc','#ff9274','#ffcc52','#e5e1ff'],
-  ['#167565','#b6de40','#ff9274','#def6df'],
-  ['#ed5f38','#ffcc52','#6044c2','#ffe3d8']
-];
-const buttons = document.querySelectorAll('.swatches button');
-const [petals, twist] = document.querySelectorAll('input');
-const flower = document.getElementById('flower');
-let palette = 0;
-function draw(){
-  const n = Number(petals.value), a = Number(twist.value);
-  const [base, accent, center, background] = palettes[palette];
-  document.body.style.setProperty('--paper', background);
-  document.getElementById('count').textContent = n;
-  document.getElementById('angle').textContent = a + '°';
-  buttons.forEach((button,i) => {
-    button.style.setProperty('--color', palettes[i][0]);
-    button.setAttribute('aria-pressed', String(palette === i));
-  });
-  const layers = [1,.62,.37].map((s,layer) => {
-    const fill = [base, accent, base][layer];
-    const leaves = Array.from({length:n}, (_,i) => {
-      const angle = i * 360/n + layer * 180/n;
-      return '<ellipse transform="rotate('+angle+') rotate('+a+' 0 -78)" cy="-78" rx="'+Math.min(42,250/n)+'" ry="59"/>';
-    });
-    return '<g transform="scale('+s+')" fill="'+fill+'">'+leaves.join('')+'</g>';
-  });
-  flower.innerHTML = layers.join('')+'<circle r="21" fill="'+center+'"/><circle r="9" fill="'+base+'"/>';
+@media(max-width:660px){#root{max-width:455px}main{grid-template-columns:minmax(0,1fr);border-radius:0}svg{height:clamp(170px,38vh,320px)}h1{font-size:26px;margin-top:2px}label,#shuffle{margin-top:12px}p{margin-bottom:13px}}`,
+  react: {
+    app: `import React, { useState } from "react";
+import View from "./components/View.jsx";
+import { palettes, petalLayers } from "./logic.js";
+
+export default function App() {
+  const [petals, setPetals] = useState(12);
+  const [twist, setTwist] = useState(18);
+  const [palette, setPalette] = useState(0);
+
+  function shuffle() {
+    setPalette(current => (current + 1) % palettes.length);
+    setPetals(5 + Math.floor(Math.random() * 22));
+    setTwist(Math.floor(Math.random() * 101) - 50);
+  }
+
+  return (
+    <View
+      layers={petalLayers(petals, twist, palettes[palette])}
+      palettes={palettes} palette={palette} setPalette={setPalette}
+      petals={petals} setPetals={setPetals}
+      twist={twist} setTwist={setTwist}
+      shuffle={shuffle}
+    />
+  );
 }
-buttons.forEach((button,i) => button.onclick = () => { palette = i; draw(); });
-petals.oninput = twist.oninput = draw;
-document.getElementById('shuffle').onclick = () => {
-  palette = (palette + 1) % palettes.length;
-  petals.value = 5 + Math.floor(Math.random()*22);
-  twist.value = Math.floor(Math.random()*101) - 50;
-  draw();
-};
-draw();`,
+`,
+    view: `import React from "react";
+
+function Flower({ layers, colors }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 320" role="img" aria-label="几何花朵">
+      <circle r="149" fill="none" stroke="#b0aed5" strokeDasharray="2 7" />
+      <g id="flower">
+        {layers.map(({ scale, fill, width, rotations }) => (
+          <g key={scale} transform={"scale(" + scale + ")"} fill={fill}>
+            {rotations.map((transform, i) => (
+              <ellipse key={i} transform={transform} cy="-78" rx={width} ry="59" />
+            ))}
+          </g>
+        ))}
+        <circle r="21" fill={colors.center} />
+        <circle r="9" fill={colors.base} />
+      </g>
+    </svg>
+  );
+}
+
+export default function View({
+  layers, palettes, palette, setPalette, petals, setPetals, twist, setTwist, shuffle
+}) {
+  const colors = palettes[palette];
+  return (
+    <main>
+      <div className="art" style={{ "--paper": colors.background }}>
+        <Flower layers={layers} colors={colors} />
+      </div>
+      <section>
+        <small>BLOOM　/　01</small>
+        <h1>万花工坊</h1>
+        <p>旋转花瓣，设计一枚属于你的花纹。</p>
+        <div className="swatches" aria-label="选择配色">
+          {palettes.map((item, i) => (
+            <button key={item.id} data-testid={item.id} aria-pressed={palette === i}
+              style={{ "--color": item.base }} onClick={() => setPalette(i)}>
+              {item.name}
+            </button>
+          ))}
+        </div>
+        <label>花瓣数 <output id="count">{petals}</output>
+          <input data-testid="petals" type="range" min="5" max="26" value={petals}
+            onChange={event => setPetals(event.target.valueAsNumber)} />
+        </label>
+        <label>倾斜角度 <output id="angle">{twist}°</output>
+          <input data-testid="twist" type="range" min="-50" max="50" value={twist}
+            onChange={event => setTwist(event.target.valueAsNumber)} />
+        </label>
+        <button id="shuffle" data-testid="shuffle" onClick={shuffle}>✳　换一朵</button>
+      </section>
+    </main>
+  );
+}
+`,
+    logic: `export const palettes = [
+  { id: "violet", name: "晚霞", base: "#6557dc", accent: "#ff9274", center: "#ffcc52", background: "#e5e1ff" },
+  { id: "mint", name: "青柠", base: "#167565", accent: "#b6de40", center: "#ff9274", background: "#def6df" },
+  { id: "peach", name: "杏桃", base: "#ed5f38", accent: "#ffcc52", center: "#6044c2", background: "#ffe3d8" }
+];
+
+export function petalLayers(count, twist, colors) {
+  return [1, 0.62, 0.37].map((scale, layer) => ({
+    scale,
+    fill: layer === 1 ? colors.accent : colors.base,
+    width: Math.min(42, 250 / count),
+    rotations: Array.from({ length: count }, (_, i) => {
+      const angle = (i + layer / 2) * 360 / count;
+      return "rotate(" + angle + ") rotate(" + twist + " 0 -78)";
+    })
+  }));
+}
+`,
+  },
 };
 
 const scope = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 244" fill="none">
@@ -211,37 +304,8 @@ const scope = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 244" fil
 </svg>`;
 
 const inspector: AppCode = {
-  html: `<main>
-  <header>
-    <svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#123c4c"/><path d="M5 19h6l4-10 5 18 4-8h7" stroke="#83f5d6" stroke-width="2.6" stroke-linejoin="round" fill="none"/></svg>
-    <h1>请求观测台</h1><span>本地分析</span>
-  </header>
-  <section class="panel">
-    <div class="tools">
-      <select aria-label="服务" data-testid="service"></select>
-      <label title="同一服务、同一请求 ID 只保留最新记录"><input type="checkbox" data-testid="dedup"> 请求去重</label>
-    </div>
-    <div class="stats" aria-live="polite">
-      <div>请求总数<strong data-testid="total"></strong></div>
-      <div>5xx 失败率<strong data-testid="rate"></strong></div>
-      <div>平均耗时 <small>ms</small><strong data-testid="mean"></strong></div>
-    </div>
-    <div class="scroll">
-      <table aria-label="请求明细">
-        <thead><tr><th>时间</th><th>服务</th><th>请求 ID</th><th>状态</th><th>耗时 (ms)</th></tr></thead>
-        <tbody data-testid="rows"></tbody>
-      </table>
-    </div>
-    <p id="empty" hidden>暂无请求，请在下方载入日志。</p>
-  </section>
-  <div class="tools">
-    <label for="source">JSON 日志</label>
-    <button id="reset">恢复示例</button><button data-testid="apply">应用日志</button>
-  </div>
-  <textarea id="source" data-testid="logs" spellcheck="false" rows="4"></textarea>
-  <p id="message" role="alert" hidden></p>
-  <footer>请只使用虚构数据。去重时取同服务、同请求 ID 的最新记录，同一时间以输入靠后的记录为准。</footer>
-</main>`,
+  html: "",
+  js: "",
   css: `*{box-sizing:border-box}
 body{margin:0;background:#f2f7f8;color:#14374b;font:14px/1.45 system-ui,sans-serif}
 main{max-width:940px;margin:auto;padding:clamp(12px,3vw,28px)}
@@ -281,76 +345,157 @@ footer,p{color:#506a78;font-size:12px}
 #message{color:#aa3225}
 #empty{text-align:center;padding:8px}
 @media(max-width:430px){body,.stats{font-size:12px}.tools{gap:6px}button,select{padding:7px}th,td{padding:9px 10px}.stats div{padding:0 8px}strong{font-size:19px}}`,
-  js: `const el = name => document.querySelector('[data-testid="' + name + '"]');
-const source = el('logs'), service = el('service'), dedup = el('dedup');
-const message = document.getElementById('message');
-const sample = [
-  {at:'2026-01-12T10:00:01Z',service:'checkout',requestId:'A',status:503,ms:820},
-  {at:'2026-01-12T10:00:02Z',service:'checkout',requestId:'A',status:200,ms:115},
-  {at:'2026-01-12T10:00:03Z',service:'checkout',requestId:'B',status:500,ms:430},
-  {at:'2026-01-12T10:00:04Z',service:'catalog',requestId:'C',status:200,ms:64}
-];
-let raw = [];
-const failed = r => r.status >= 500 && r.status <= 599;
-function render() {
-  let list = raw.filter(r => service.value === '*' || r.service === service.value);
-  if (dedup.checked) {
-    const latest = new Map();
-    for (const row of list) {
-      const key = JSON.stringify([row.service, row.requestId]);
-      const prior = latest.get(key);
-      if (!prior || Date.parse(row.at) >= Date.parse(prior.at)) latest.set(key, row);
+  react: {
+    app: `import React, { useState } from "react";
+import View from "./components/View.jsx";
+import { sample, parseLogs, analyze } from "./logic.js";
+
+const example = "[\\n" + sample.map(row => JSON.stringify(row)).join(",\\n") + "\\n]";
+
+export default function App() {
+  const [source, setSource] = useState(example);
+  const [logs, setLogs] = useState(sample);
+  const [service, setService] = useState("*");
+  const [dedup, setDedup] = useState(false);
+  const [message, setMessage] = useState("");
+
+  function apply() {
+    try {
+      setLogs(parseLogs(source));
+      setService("*");
+      setMessage("");
+    } catch {
+      setMessage("无法载入。请检查 JSON 数组和每行的 at、service、requestId、status、ms。上方保留上次结果。");
     }
-    list = Array.from(latest.values());
   }
-  const n = list.length;
-  el('total').textContent = n;
-  el('rate').textContent = n ? (100 * list.filter(failed).length / n).toFixed(1) + '%' : '—';
-  el('mean').textContent = n ? (list.reduce((sum,r) => sum + r.ms, 0) / n).toFixed(1) : '—';
-  const body = el('rows');
-  body.replaceChildren();
-  for (const r of list) {
-    const tr = body.insertRow();
-    tr.dataset.requestId = r.requestId;
-    tr.dataset.status = r.status;
-    for (const value of [r.at, r.service, r.requestId]) tr.insertCell().textContent = value;
-    const badge = document.createElement('span');
-    badge.textContent = r.status;
-    if (failed(r)) badge.className = 'fault';
-    tr.insertCell().append(badge);
-    tr.insertCell().textContent = r.ms;
+
+  function reset() {
+    setLogs(sample);
+    setSource(example);
+    setService("*");
+    setDedup(false);
+    setMessage("");
   }
-  document.getElementById('empty').hidden = n > 0;
+
+  return (
+    <View
+      stats={analyze(logs, service, dedup)}
+      services={Array.from(new Set(logs.map(row => row.service)))}
+      service={service} setService={setService} dedup={dedup} setDedup={setDedup}
+      source={source} setSource={setSource} apply={apply} reset={reset} message={message}
+    />
+  );
 }
-function applyLogs() {
-  try {
-    const data = JSON.parse(source.value);
-    if (!Array.isArray(data) || !data.every(r => r && typeof r.at === 'string' &&
-      Number.isFinite(Date.parse(r.at)) && typeof r.service === 'string' &&
-      typeof r.requestId === 'string' && Number.isInteger(r.status) &&
-      Number.isFinite(r.ms) && r.ms >= 0)) throw Error();
-    raw = data;
-  } catch {
-    message.textContent = '无法载入。请检查 JSON 数组和每行的 at、service、requestId、status、ms。上方保留上次结果。';
-    message.hidden = false;
-    return;
+`,
+    view: `import React from "react";
+
+function Requests({ rows }) {
+  return (
+    <div className="scroll">
+      <table aria-label="请求明细">
+        <thead><tr><th>时间</th><th>服务</th><th>请求 ID</th><th>状态</th><th>耗时 (ms)</th></tr></thead>
+        <tbody data-testid="rows">
+          {rows.map((row, i) => (
+            <tr key={i} data-request-id={row.requestId} data-status={row.status}>
+              <td>{row.at}</td><td>{row.service}</td><td>{row.requestId}</td>
+              <td><span className={row.failed ? "fault" : ""}>{row.status}</span></td>
+              <td>{row.ms}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function View({
+  stats, services, service, setService, dedup, setDedup, source, setSource, apply, reset, message
+}) {
+  return (
+    <main>
+      <header>
+        <svg aria-hidden="true" viewBox="0 0 36 36">
+          <rect width="36" height="36" rx="10" fill="#123c4c" />
+          <path d="M5 19h6l4-10 5 18 4-8h7" stroke="#83f5d6" strokeWidth="2.6" strokeLinejoin="round" fill="none" />
+        </svg>
+        <h1>请求观测台</h1><span>本地分析</span>
+      </header>
+      <section className="panel">
+        <div className="tools">
+          <select aria-label="服务" data-testid="service" value={service}
+            onChange={event => setService(event.target.value)}>
+            <option value="*">全部服务</option>
+            {services.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <label title="同一服务、同一请求 ID 只保留最新记录">
+            <input type="checkbox" data-testid="dedup" checked={dedup}
+              onChange={event => setDedup(event.target.checked)} /> 请求去重
+          </label>
+        </div>
+        <div className="stats" aria-live="polite">
+          <div>请求总数<strong data-testid="total">{stats.rows.length}</strong></div>
+          <div>5xx 失败率<strong data-testid="rate">{stats.rate}</strong></div>
+          <div>平均耗时 <small>ms</small><strong data-testid="mean">{stats.mean}</strong></div>
+        </div>
+        <Requests rows={stats.rows} />
+        <p id="empty" hidden={stats.rows.length > 0}>暂无请求，请在下方载入日志。</p>
+      </section>
+      <div className="tools">
+        <label htmlFor="source">JSON 日志</label>
+        <button id="reset" onClick={reset}>恢复示例</button>
+        <button data-testid="apply" onClick={apply}>应用日志</button>
+      </div>
+      <textarea id="source" data-testid="logs" spellCheck={false} rows={4} value={source}
+        onChange={event => setSource(event.target.value)} />
+      <p id="message" role="alert" hidden={!message}>{message}</p>
+      <footer>请只使用虚构数据。去重时取同服务、同请求 ID 的最新记录，同一时间以输入靠后的记录为准。</footer>
+    </main>
+  );
+}
+`,
+    logic: `export const sample = [
+  { at: "2026-01-12T10:00:01Z", service: "checkout", requestId: "A", status: 503, ms: 820 },
+  { at: "2026-01-12T10:00:02Z", service: "checkout", requestId: "A", status: 200, ms: 115 },
+  { at: "2026-01-12T10:00:03Z", service: "checkout", requestId: "B", status: 500, ms: 430 },
+  { at: "2026-01-12T10:00:04Z", service: "catalog", requestId: "C", status: 200, ms: 64 }
+];
+
+export function parseLogs(text) {
+  const data = JSON.parse(text);
+  if (!Array.isArray(data) || !data.every(row =>
+    row && typeof row.at === "string" && Number.isFinite(Date.parse(row.at)) &&
+    typeof row.service === "string" && typeof row.requestId === "string" &&
+    Number.isInteger(row.status) && Number.isFinite(row.ms) && row.ms >= 0
+  )) throw new Error("日志格式错误");
+  return data;
+}
+
+function latestByRequest(rows) {
+  const latest = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify([row.service, row.requestId]);
+    const prior = latest.get(key);
+    if (!prior || Date.parse(row.at) >= Date.parse(prior.at)) latest.set(key, row);
   }
-  message.hidden = true;
-  service.replaceChildren(new Option('全部服务', '*'));
-  for (const name of new Set(raw.map(r => r.service))) service.add(new Option(name, name));
-  service.value = '*';
-  render();
+  return Array.from(latest.values());
 }
-function reset() {
-  source.value = '[\\n' + sample.map(r => JSON.stringify(r)).join(',\\n') + '\\n]';
-  dedup.checked = false;
-  applyLogs();
+
+export function analyze(logs, service, dedup) {
+  const filtered = logs.filter(row => service === "*" || row.service === service);
+  const rows = (dedup ? latestByRequest(filtered) : filtered).map(row => ({
+    ...row, failed: row.status >= 500 && row.status <= 599
+  }));
+  const count = rows.length;
+  const failures = rows.filter(row => row.failed).length;
+  const elapsed = rows.reduce((sum, row) => sum + row.ms, 0);
+  return {
+    rows,
+    rate: count ? (100 * failures / count).toFixed(1) + "%" : "—",
+    mean: count ? (elapsed / count).toFixed(1) : "—"
+  };
 }
-el('apply').addEventListener('click', applyLogs);
-document.getElementById('reset').addEventListener('click', reset);
-service.addEventListener('change', render);
-dedup.addEventListener('change', render);
-reset();`,
+`,
+  },
 };
 
 export const gallery = [
