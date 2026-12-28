@@ -1,4 +1,4 @@
-import { patchJSX } from "./jsx-edit.ts";
+import { indexJSX, patchJSX } from "./jsx-edit.ts";
 import { previewDocument, validateCode, type AppCode, type Check } from "./preview";
 
 export type Target = { selector: string; label: string };
@@ -126,7 +126,8 @@ export function draftCSS(draft: Draft) {
       return key + ":" + value + "!important";
     });
     // Give direct edits precedence over theme rules even for nested elements.
-    if (rules.length) css.push(selector + ":not(#layer-unused#layer-never){" + rules.join(";") + "}");
+    if (rules.length)
+      css.push(selector + ":not(#layer-unused#layer-never){" + rules.join(";") + "}");
   }
   return css.length ? "\n/* Layer */\n" + css.join("\n") : "";
 }
@@ -134,8 +135,11 @@ export function draftCSS(draft: Draft) {
 export function applyDraft(code: AppCode, draft: Draft): AppCode {
   let html = code.html;
   const changes = draft.edits.filter((e) => e.text !== undefined);
+  let files = code.files;
   let react = code.react;
-  if (changes.length && react) {
+  if (changes.length && files) {
+    files = patchJSX(files, changes);
+  } else if (changes.length && react) {
     react = patchJSX(react, changes);
   } else if (changes.length) {
     // Only parse in inert template contents. Do not copy the running app's DOM,
@@ -186,8 +190,17 @@ export function applyDraft(code: AppCode, draft: Draft): AppCode {
       html = patched || expected;
     }
   }
-  const next = { ...code, ...(react ? { react } : {}), html, css: code.css + draftCSS(draft) };
-  if (html.length > 36000 || next.css.length > 36000 || JSON.stringify(next).length > 48000)
+  const css = draftCSS(draft);
+  if (files && typeof files["src/styles.css"] !== "string")
+    throw Error("缺少必要文件 src/styles.css");
+  // Keep nested component CSS and the empty legacy fields byte-for-byte intact.
+  const next = files
+    ? { ...code, files: { ...files, "src/styles.css": files["src/styles.css"] + css } }
+    : { ...code, ...(react ? { react } : {}), html, css: code.css + css };
+  if (
+    !files &&
+    (html.length > 36000 || next.css.length > 36000 || JSON.stringify(next).length > 48000)
+  )
     throw Error("修改后源码过长，请减少改动。");
   const check = validateCode(next)[0];
   if (check.status !== "pass") throw Error(check.actual);
@@ -421,6 +434,8 @@ export function connectCanvas(
   const id = crypto.randomUUID();
   let port: MessagePort | undefined;
   let closed = false;
+  const sources = code.files ?? code.react;
+  let literalAt: ReturnType<typeof indexJSX> | undefined;
   let last = Date.now();
   const tick = window.setInterval(() => {
     if (Date.now() - last > 5500) {
@@ -460,6 +475,16 @@ export function connectCanvas(
         receive({ kind: "warning", text: "无法定位该元素，请重新点选。" });
         return;
       }
+      if (data.kind === "selected" && mode === "edit" && sources && data.item.text !== undefined) {
+        // A text node visible at mount may come from state or a mapped list.
+        // Leave styles editable but hide the text control when the source is ambiguous.
+        try {
+          literalAt ??= indexJSX(sources);
+          if (!literalAt(data.item)) data.item = { ...data.item, text: undefined, index: -1 };
+        } catch {
+          data.item = { ...data.item, text: undefined, index: -1 };
+        }
+      }
       receive(data);
     };
     port.onmessageerror = () => {
@@ -470,11 +495,13 @@ export function connectCanvas(
   window.addEventListener("message", connect);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
-  const start = '<script data-bridge="' + id + '" data-mode="' + mode + '">' + bootstrap + "</script>";
+  const start =
+    '<script data-bridge="' + id + '" data-mode="' + mode + '">' + bootstrap + "</script>";
   const capture =
     '<script>document.currentScript.remove();window.dispatchEvent(new Event("layer-static"))</script>';
   let doc = previewDocument(code).replace("<style>", () => start + "<style>");
-  if (mode === "edit" && code.react) doc = doc.replace("</body>", () => capture + "</body>");
+  if (mode === "edit" && sources)
+    doc = doc.replace(/<\/body><\/html>$/, () => capture + "</body></html>");
   else if (mode === "edit")
     doc = doc.replace(
       "<body>" + code.html + "<script>",
@@ -510,7 +537,8 @@ export async function replayRecipe(
     expected: assertion.expected,
     durationMs: Date.now() - start,
   });
-  if (typeof document === "undefined" || !document.body) return result("unknown", "当前环境没有浏览器");
+  if (typeof document === "undefined" || !document.body)
+    return result("unknown", "当前环境没有浏览器");
   if (options.signal?.aborted) return result("unknown", "回放已中止");
   if (
     !steps.length ||
@@ -573,7 +601,8 @@ export async function replayRecipe(
       )
         return advance();
       if (index === steps.length && (msg.kind === "observed" || msg.kind === "error")) {
-        if (msg.kind === "observed" && msg.text === assertion.expected) return finish("pass", msg.text);
+        if (msg.kind === "observed" && msg.text === assertion.expected)
+          return finish("pass", msg.text);
         if (Date.now() - readAt < 1100) {
           next = window.setTimeout(
             () => bridge?.send({ kind: "read", selector: assertion.target.selector }),

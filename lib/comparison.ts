@@ -1,7 +1,7 @@
 import type { AppCode, Check } from "./preview";
 import type { Version } from "./types";
 import type { Recipe, Step } from "./studio-bridge";
-import { sourceFiles } from "./project-files.ts";
+import { sourceFiles, projectFiles } from "./project-files.ts";
 
 export type Line = { text: string; left?: number; right?: number };
 const split = (s: string) => (s ? s.replace(/\r\n/g, "\n").split("\n") : []);
@@ -48,21 +48,56 @@ export function diffLines(before: string, after: string): Line[] {
   return rows;
 }
 
+export type ProjectNode = { name: string; path: string; children?: ProjectNode[] };
+
+// Only the display tree is sorted. The stored snapshot and ZIP metadata keep
+// their original order, and identical leaf names stay distinct by full path.
+export function fileTree(paths: string[]): ProjectNode[] {
+  const root: ProjectNode[] = [];
+  for (const path of [...paths].sort()) {
+    const segments = path.split("/");
+    let siblings = root;
+    let prefix = "";
+    for (const folder of segments.slice(0, -1)) {
+      prefix += folder + "/";
+      let node = siblings.find((entry) => entry.path === prefix);
+      if (!node) {
+        node = { name: folder, path: prefix, children: [] };
+        const i = siblings.findIndex((entry) => !entry.children);
+        siblings.splice(i < 0 ? siblings.length : i, 0, node);
+      }
+      siblings = node.children!;
+    }
+    siblings.push({ path, name: segments.at(-1)! });
+  }
+  return root;
+}
+
 export function changes(before: AppCode, after: AppCode) {
-  const left = sourceFiles(before);
-  const right = sourceFiles(after);
-  // Across a migration, match the old stylesheet to its new path. Mark the
-  // replaced HTML/JS and the new JSX/logic separately rather than diffing a bundle.
-  if (!!before.react !== !!after.react) {
-    const legacy = before.react ? right : left;
+  const left = { ...sourceFiles(before) };
+  const right = { ...sourceFiles(after) };
+  const wasReact = !!(before.react || before.files);
+  const isReact = !!(after.react || after.files);
+  if (wasReact !== isReact) {
+    // Preserve the CSS comparison when a legacy page becomes a React project.
+    const legacy = wasReact ? right : left;
     legacy["src/styles.css"] = legacy.css;
     delete legacy.css;
+  } else if (isReact) {
+    // A new package import changes the exported manifest as well as the code.
+    const a = projectFiles(before)["package.json"];
+    const b = projectFiles(after)["package.json"];
+    if (a !== b) {
+      left["package.json"] = a;
+      right["package.json"] = b;
+    }
   }
   const paths = new Set([...Object.keys(left), ...Object.keys(right)]);
   return Array.from(paths, (file) => {
     const rows = diffLines(left[file] ?? "", right[file] ?? "");
     return {
       file,
+      kind: !Object.hasOwn(left, file) ? "added" : !Object.hasOwn(right, file) ? "deleted" : "existing",
       rows,
       added: rows.filter((r) => !r.left).length,
       removed: rows.filter((r) => !r.right).length,
@@ -161,13 +196,15 @@ export function rateCase(rows: LogEntry[]): Recipe {
 export function commonCases(a: Version, b: Version, pair: AppCode[]): Recipe[] {
   const coffee =
     pair.length === 2 &&
-    pair.every((c) =>
-      ["plus", "coupon", "total", "subtotal", "discount"].every((key) =>
-        new RegExp(`data-testid\\s*=\\s*["']${key}["']`).test(
-          c.react ? c.react.app + "\n" + c.react.view : c.html,
-        ),
-      ),
-    );
+    pair.every((c) => {
+      const source = Object.entries(sourceFiles(c))
+        .filter(([file]) => file === "html" || /\.jsx?$/.test(file))
+        .map(([, content]) => content)
+        .join("\n");
+      return ["plus", "coupon", "total", "subtotal", "discount"].every((key) =>
+        new RegExp(`data-testid\\s*=\\s*["']${key}["']`).test(source),
+      );
+    });
   if (coffee)
     return [
       {

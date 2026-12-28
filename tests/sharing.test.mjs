@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
+import { fileSnapshot, cssPath } from "./fixtures/files-project.mjs";
 import { gallery } from "../lib/gallery.ts";
 import { validateCode } from "../lib/preview.ts";
 
@@ -233,7 +234,7 @@ test("旧快照可以继续只读分享和复制，含缺失组件的 React 快�
 // Import only our authored fixture, never a generated or shared application.
 test("精选示例通过资源检查，燕麦拿铁减回一杯后取消满减且再次加杯不会自动用券", async () => {
   for (const item of gallery) {
-    assert.ok(item.code.react);
+    assert.ok(item.code.react || item.code.files);
     assert.ok(
       validateCode(item.code).every((c) => c.status === "pass"),
       item.id,
@@ -254,4 +255,26 @@ test("精选示例通过资源检查，燕麦拿铁减回一杯后取消满减�
   assert.deepEqual(read(), [25, false, false]);
   order = updateOrder(order, "plus");
   assert.deepEqual(read(), [50, true, false]);
+});
+
+test("动态工程公开和复制保留嵌套源码，拒绝非源码路径与缺失模块", async (t) => {
+  const { owner, guest, sql } = setup(t);
+  const project = await owner(remix, { sampleId: "garden" }, 201);
+  const { share } = await owner("shares/manage/" + project.id, { versionId: project.current });
+  const code = fileSnapshot();
+  const replace = sql.prepare("UPDATE versions SET code=? WHERE id=?");
+  replace.run(JSON.stringify({ ...code, reference: "private" }), project.current);
+  assert.deepEqual((await guest("shares/" + share.id)).code, code);
+  const copy = await guest(remix, { shareId: share.id }, 201);
+  assert.deepEqual((await guest("projects/" + copy.id)).code, code);
+  for (const patch of [
+    { [cssPath]: undefined },
+    { "src/../hidden.js": "private" },
+    { "src/main.jsx": "private" },
+    { "src/domain/count.js": undefined },
+  ]) {
+    replace.run(JSON.stringify({ ...code, files: { ...code.files, ...patch } }), project.current);
+    await guest("shares/" + share.id, undefined, 404);
+    await guest(remix, { shareId: share.id }, 404);
+  }
 });

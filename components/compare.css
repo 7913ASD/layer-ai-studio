@@ -66,8 +66,16 @@
 .lx-diffHead .lx-inline {
   flex-wrap: wrap;
   gap: 3px;
+  overflow: auto;
+  max-height: 16dvh;
+  min-width: 0;
+}
+.lx-diffHead button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lx-diffHead button {
+  max-width: 100%;
   font-size: 12px;
   padding: 5px 8px;
   gap: 5px;
@@ -103,6 +111,7 @@
   max-height: none;
 }
 .lx-fileLabel {
+  overflow-wrap: anywhere;
   color: #9eacc5;
   padding: 8px 13px;
   font-size: 12px;
@@ -708,7 +717,7 @@ dialog.lx-dialog {
   flex: 1;
 }
 .lx-files {
-  flex: 0 0 197px;
+  flex: 0 0 clamp(214px, 24cqw, 290px);
   overflow: auto;
   border-right: 1px solid #303a54;
   padding: 0 9px 14px;
@@ -761,11 +770,45 @@ dialog.lx-dialog {
 .lx-files .lx-ext-css {
   color: #c8acff;
 }
+.lx-folder {
+  cursor: pointer;
+  padding-left: 2px;
+  gap: 4px;
+  list-style: none;
+}
+.lx-folder:hover {
+  background: #222b43;
+}
+.lx-folder::-webkit-details-marker {
+  display: none;
+}
 .lx-folder .lucide {
   color: #9daece;
+  flex-shrink: 0;
+}
+.lx-folder .lucide:first-child {
+  width: 13px;
+}
+details:not([open]) > .lx-folder .lucide:first-child {
+  transform: rotate(-90deg);
+}
+.lx-path,
+.lx-files button span,
+.lx-folder span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.file > svg {
+  flex-shrink: 0;
+}
+.lx-files button,
+.lx-folder {
+  min-width: 116px;
 }
 .lx-children {
-  margin-left: 15px;
+  margin-left: 8px;
   border-left: 1px solid #344160;
   padding-left: 5px;
 }
@@ -800,7 +843,13 @@ dialog.lx-dialog {
   font-size: 13px;
   padding: 9px 15px;
 }
-.lx-sourceFoot code {
+.lx-runCommands {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-left: auto;
+}
+.lx-runCommands code {
   color: #a2e7d0;
 }
 .lx-sourceFoot svg {
@@ -867,6 +916,7 @@ dialog.lx-editDialog {
   flex-shrink: 0;
 }
 .lx-editTabs button {
+  flex-shrink: 0;
   min-height: 42px;
   padding: 0 17px;
   color: #b8c8e7;
@@ -935,8 +985,7 @@ dialog.lx-editDialog {
 }
 @media (max-width: 520px) {
   .lx-editTabs button {
-    flex: 1;
-    padding: 0 6px;
+    padding: 0 10px;
     font-size: 13px;
     gap: 3px;
   }
@@ -947,5 +996,189 @@ dialog.lx-editDialog {
   .lx-editor {
     font-size: 16px;
     padding: 12px;
+  }
+}
+
+.lx-depsOpen {
+  color: #385ad9;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 6px;
+}
+.lx-depsOpen:hover {
+  background: #e9efff;
+}
+.lx-depsOpen .lucide {
+  height: 15px;
+  width: 15px;
+}
+.lx-sourceFoot .lx-depsOpen {
+  color: #afc9ff;
+  background: #25334d;
+  padding: 4px 8px;
+}
+.lx-sourceFoot .lx-depsOpen:hover {
+  background: #374c72;
+}
+.lx-depsUsed {
+  flex: 1 1 105px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 8px;
+  color: #c5d4f4;
+}
+dialog.lx-depsDialog {
+  width: min(590px, 94vw);
+  text-align: left;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.55;
+}
+dialog.lx-depsDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.lx-depsBody {
+  min-height: 0;
+  overflow: auto;
+  padding: 15px 22px;
+  color: #556078;
+}
+.lx-depsBody > p {
+  margin-bottom: 10px;
+}
+.lx-depsBody details {
+  border-top: 1px solid var(--line);
+  padding: 11px 0;
+}
+.lx-depsBody summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 11px;
+}
+.lx-depsBody summary::-webkit-details-marker {
+  display: none;
+}
+.lx-depsBody summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid #657499;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.lx-depsBody details[open] summary::before {
+  transform: rotate(45deg);
+}
+.lx-depsBody strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+.lx-depsBody summary code {
+  font-size: 13px;
+  margin-left: 4px;
+}
+.lx-depsBody summary small {
+  display: block;
+}
+.lx-depsBody summary b {
+  font-size: 12px;
+  font-weight: 500;
+  margin-left: 9px;
+  color: var(--green);
+}
+.lx-depsBody details > code {
+  display: block;
+  padding: 9px 12px;
+  color: #d4e8ff;
+  background: #1d2941;
+  border-radius: 7px;
+  font-size: 13px;
+  margin: 9px 0 7px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.lx-depsBody details p {
+  font-size: 13px;
+}
+.lx-depsExample {
+  padding: 12px 18px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.lx-depsExample .primary {
+  min-height: 38px;
+  font-size: 14px;
+}
+.lx-editDialog .lx-depsOpen {
+  margin-left: auto;
+}
+.lx-editTools {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 6px 12px;
+  color: #abc2ee;
+  background: #141a2a;
+  border-bottom: 1px solid #303a54;
+}
+.lx-editTools select,
+.lx-editTools input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 7px;
+  background: #222d45;
+  padding: 6px 9px;
+  font-size: 14px;
+  color: #dbe8ff;
+  color-scheme: dark;
+  text-overflow: ellipsis;
+}
+.lx-editTools button {
+  min-height: 33px;
+  color: #c5d6f6;
+  border-radius: 6px;
+  font-size: 13px;
+  padding: 0 7px;
+  gap: 5px;
+}
+.lx-editTools button:hover:enabled {
+  background: #29395a;
+}
+.lx-editTools .lucide {
+  width: 16px;
+}
+@media (max-width: 610px) {
+  .lx-editTools {
+    padding-inline: 7px;
+    gap: 1px;
+  }
+  .lx-editTools input {
+    font-size: 16px;
+  }
+  .lx-editTools button span,
+  .lx-editDialog > .lx-shell > .lx-heading > small {
+    display: none;
+  }
+  .lx-runCommands {
+    margin-left: 0;
+  }
+  .lx-sourceFoot {
+    gap: 4px 8px;
+  }
+  .lx-depsExample span {
+    display: none;
+  }
+  .lx-depsExample .primary {
+    width: 100%;
   }
 }

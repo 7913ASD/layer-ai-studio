@@ -160,32 +160,12 @@ const blossom = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 
 const garden: AppCode = {
   html: "",
   js: "",
-  css: `*{box-sizing:border-box}
-body{margin:0;font:15px/1.5 system-ui,sans-serif;display:grid;min-height:100vh;place-items:center;color:#222043;background:#eeeefa}
-#root{width:min(100%,860px)}
-main{background:#fff;display:grid;width:100%;grid-template-columns:53% 1fr;border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #382d7b13}
-.art{display:grid;place-items:center;background:var(--paper);transition:background .3s}
-svg{width:96%;max-height:450px}
-section{padding:clamp(20px,4vw,42px)}
-small{letter-spacing:3px;font-size:11px;font-weight:700;color:#635e85}
-h1{font-size:32px;margin:8px 0 0}
-p{font-size:14px;color:#716c89;margin:3px 0 22px}
-.swatches{display:flex;gap:7px}
-button{cursor:pointer;font:inherit;flex:1;background:white;color:inherit;border:1px solid #dedee8;border-radius:22px;padding:9px 3px;font-size:13px}
-button:before{display:inline-block;content:"";width:13px;height:13px;vertical-align:-2px;margin-right:6px;background:var(--color);border-radius:50%}
-button[aria-pressed=true]{border-color:#222043;box-shadow:inset 0 0 0 1px}
-button:hover{background:#f4f4fd}
-label{display:block;margin-top:20px;font-size:14px;font-weight:600}
-output{float:right;font-variant-numeric:tabular-nums}
-input{display:block;width:100%;margin:5px 0 0;accent-color:#39335e;height:24px;cursor:pointer}
-#shuffle{margin-top:23px;width:100%;background:#252342;color:#fff;font-size:15px;padding:11px 0}
-#shuffle:before{display:none}
-#shuffle:hover{background:#473c72}
-@media(max-width:660px){#root{max-width:455px}main{grid-template-columns:minmax(0,1fr);border-radius:0}svg{height:clamp(170px,38vh,320px)}h1{font-size:26px;margin-top:2px}label,#shuffle{margin-top:12px}p{margin-bottom:13px}}`,
-  react: {
-    app: `import React, { useState } from "react";
-import View from "./components/View.jsx";
-import { palettes, petalLayers } from "./logic.js";
+  css: "",
+  files: {
+    "src/App.jsx": `import React, { useState } from "react";
+import Flower from "./components/Flower.jsx";
+import Controls from "./components/Controls.jsx";
+import { palettes } from "./data/palettes.js";
 
 export default function App() {
   const [petals, setPetals] = useState(12);
@@ -199,79 +179,93 @@ export default function App() {
   }
 
   return (
-    <View
-      layers={petalLayers(petals, twist, palettes[palette])}
-      palettes={palettes} palette={palette} setPalette={setPalette}
-      petals={petals} setPetals={setPetals}
-      twist={twist} setTwist={setTwist}
-      shuffle={shuffle}
-    />
-  );
-}
-`,
-    view: `import React from "react";
-
-function Flower({ layers, colors }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 320" role="img" aria-label="几何花朵">
-      <circle r="149" fill="none" stroke="#b0aed5" strokeDasharray="2 7" />
-      <g id="flower">
-        {layers.map(({ scale, fill, width, rotations }) => (
-          <g key={scale} transform={"scale(" + scale + ")"} fill={fill}>
-            {rotations.map((transform, i) => (
-              <ellipse key={i} transform={transform} cy="-78" rx={width} ry="59" />
-            ))}
-          </g>
-        ))}
-        <circle r="21" fill={colors.center} />
-        <circle r="9" fill={colors.base} />
-      </g>
-    </svg>
-  );
-}
-
-export default function View({
-  layers, palettes, palette, setPalette, petals, setPetals, twist, setTwist, shuffle
-}) {
-  const colors = palettes[palette];
-  return (
     <main>
-      <div className="art" style={{ "--paper": colors.background }}>
-        <Flower layers={layers} colors={colors} />
-      </div>
-      <section>
-        <small>BLOOM　/　01</small>
-        <h1>万花工坊</h1>
-        <p>旋转花瓣，设计一枚属于你的花纹。</p>
-        <div className="swatches" aria-label="选择配色">
-          {palettes.map((item, i) => (
-            <button key={item.id} data-testid={item.id} aria-pressed={palette === i}
-              style={{ "--color": item.base }} onClick={() => setPalette(i)}>
-              {item.name}
-            </button>
-          ))}
-        </div>
-        <label>花瓣数 <output id="count">{petals}</output>
-          <input data-testid="petals" type="range" min="5" max="26" value={petals}
-            onChange={event => setPetals(event.target.valueAsNumber)} />
-        </label>
-        <label>倾斜角度 <output id="angle">{twist}°</output>
-          <input data-testid="twist" type="range" min="-50" max="50" value={twist}
-            onChange={event => setTwist(event.target.valueAsNumber)} />
-        </label>
-        <button id="shuffle" data-testid="shuffle" onClick={shuffle}>✳　换一朵</button>
-      </section>
+      <Flower petals={petals} twist={twist} colors={palettes[palette]} />
+      <Controls
+        palettes={palettes} palette={palette} setPalette={setPalette}
+        petals={petals} setPetals={setPetals}
+        twist={twist} setTwist={setTwist}
+        shuffle={shuffle}
+      />
     </main>
   );
 }
 `,
-    logic: `export const palettes = [
+    "src/components/Flower.jsx": `import React from "react";
+import { petalLayers } from "../lib/petals.js";
+
+export default function Flower({ petals, twist, colors }) {
+  const layers = petalLayers(petals, twist, colors);
+  return (
+    <div className="art" style={{ "--paper": colors.background }}>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="-160 -160 320 320" role="img" aria-label="几何花朵">
+        <circle r="149" fill="none" stroke="#b0aed5" strokeDasharray="2 7" />
+        <g id="flower">
+          {layers.map(({ scale, fill, width, rotations }) => (
+            <g key={scale} transform={"scale(" + scale + ")"} fill={fill}>
+              {rotations.map((transform, i) => (
+                <ellipse key={i} transform={transform} cy="-78" rx={width} ry="59" />
+              ))}
+            </g>
+          ))}
+          <circle r="21" fill={colors.center} />
+          <circle r="9" fill={colors.base} />
+        </g>
+      </svg>
+    </div>
+  );
+}
+`,
+    "src/components/Controls.jsx": `import React from "react";
+import Swatches from "./controls/Swatches.jsx";
+
+export default function Controls({
+  palettes, palette, setPalette, petals, setPetals, twist, setTwist, shuffle
+}) {
+  return (
+    <section>
+      <small>BLOOM　/　01</small>
+      <h1>万花工坊</h1>
+      <p>旋转花瓣，设计一枚属于你的花纹。</p>
+      <Swatches items={palettes} value={palette} onChange={setPalette} />
+      <label>花瓣数 <output id="count">{petals}</output>
+        <input data-testid="petals" type="range" min="5" max="26" value={petals}
+          onChange={event => setPetals(event.target.valueAsNumber)} />
+      </label>
+      <label>倾斜角度 <output id="angle">{twist}°</output>
+        <input data-testid="twist" type="range" min="-50" max="50" value={twist}
+          onChange={event => setTwist(event.target.valueAsNumber)} />
+      </label>
+      <button id="shuffle" data-testid="shuffle" onClick={shuffle}>✳　换一朵</button>
+    </section>
+  );
+}
+`,
+    "src/components/controls/Swatches.jsx": `import React from "react";
+import clsx from "clsx";
+
+export default function Swatches({ items, value, onChange }) {
+  return (
+    <div className="swatches" role="group" aria-label="选择配色">
+      {items.map((item, i) => (
+        <button key={item.id} data-testid={item.id}
+          className={clsx("swatch", { "is-active": value === i })}
+          aria-pressed={value === i} style={{ "--color": item.base }}
+          onClick={() => onChange(i)}>
+          {item.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+`,
+    "src/data/palettes.js": `export const palettes = [
   { id: "violet", name: "晚霞", base: "#6557dc", accent: "#ff9274", center: "#ffcc52", background: "#e5e1ff" },
   { id: "mint", name: "青柠", base: "#167565", accent: "#b6de40", center: "#ff9274", background: "#def6df" },
   { id: "peach", name: "杏桃", base: "#ed5f38", accent: "#ffcc52", center: "#6044c2", background: "#ffe3d8" }
 ];
-
-export function petalLayers(count, twist, colors) {
+`,
+    "src/lib/petals.js": `export function petalLayers(count, twist, colors) {
   return [1, 0.62, 0.37].map((scale, layer) => ({
     scale,
     fill: layer === 1 ? colors.accent : colors.base,
@@ -282,6 +276,30 @@ export function petalLayers(count, twist, colors) {
     })
   }));
 }
+`,
+    "src/styles.css": `*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;display:grid;min-height:100vh;place-items:center;color:#222043;background:#eeeefa}
+#root{width:min(100%,860px)}
+main{background:#fff;display:grid;width:100%;grid-template-columns:53% 1fr;border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #382d7b13}
+.art{display:grid;place-items:center;background:var(--paper);transition:background .3s}
+svg{width:96%;max-height:450px}
+section{padding:clamp(20px,4vw,42px)}
+small{letter-spacing:3px;font-size:11px;font-weight:700;color:#635e85}
+h1{font-size:32px;margin:8px 0 0}
+p{font-size:14px;color:#716c89;margin:3px 0 22px}
+.swatches{display:flex;gap:7px}
+.swatch:focus-visible,input:focus-visible,#shuffle:focus-visible{outline:3px solid #6557dc;outline-offset:3px}
+button{cursor:pointer;font:inherit;flex:1;background:white;color:inherit;border:1px solid #dedee8;border-radius:22px;padding:9px 3px;font-size:13px}
+button:before{display:inline-block;content:"";width:13px;height:13px;vertical-align:-2px;margin-right:6px;background:var(--color);border-radius:50%}
+.swatch.is-active{border-color:#222043;box-shadow:inset 0 0 0 1px}
+button:hover{background:#f4f4fd}
+label{display:block;margin-top:20px;font-size:14px;font-weight:600}
+output{float:right;font-variant-numeric:tabular-nums}
+input{display:block;width:100%;margin:5px 0 0;accent-color:#39335e;height:24px;cursor:pointer}
+#shuffle{margin-top:23px;width:100%;background:#252342;color:#fff;font-size:15px;padding:11px 0}
+#shuffle:before{display:none}
+#shuffle:hover{background:#473c72}
+@media(max-width:660px){#root{max-width:455px}main{grid-template-columns:minmax(0,1fr);border-radius:0}svg{height:clamp(170px,38vh,320px)}h1{font-size:26px;margin-top:2px}label,#shuffle{margin-top:12px}p{margin-bottom:13px}}
 `,
   },
 };

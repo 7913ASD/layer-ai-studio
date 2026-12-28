@@ -1,29 +1,39 @@
 import { strToU8, zipSync } from "fflate";
 import type { AppCode } from "./preview";
 
-// Only these four file bodies come from the generated artifact. In particular
-// the model never chooses paths, npm dependencies, scripts or build plugins.
+import { analyzeProject } from "./react-project.ts";
+import { legacySources } from "./file-policy.ts";
+
+// Read only source text, never expose model-chosen build scripts or metadata.
 export function sourceFiles(code: AppCode): Record<string, string> {
-  if (!code.react) return { html: code.html, css: code.css, js: code.js };
-  return {
-    "src/App.jsx": code.react.app,
-    "src/components/View.jsx": code.react.view,
-    "src/logic.js": code.react.logic,
-    "src/styles.css": code.css,
-  };
+  if (code.files) return { ...code.files };
+  if (code.react) return legacySources(code.react, code.css);
+  return { html: code.html, css: code.css, js: code.js };
 }
 
 export function withSourceFiles(code: AppCode, files: Record<string, string>): AppCode {
-  if (!code.react) throw new Error("请先升级为 React 项目。");
-  return {
-    ...code,
-    react: {
-      app: files["src/App.jsx"],
-      view: files["src/components/View.jsx"],
-      logic: files["src/logic.js"],
-    },
-    css: files["src/styles.css"],
-  };
+  if (!code.react && !code.files) throw new Error("请先升级为 React 项目。");
+  const next = Object.fromEntries(
+    Object.entries(files).filter(([path]) => !Object.hasOwn(scaffold, path) && path !== "package.json"),
+  );
+  if (
+    code.react &&
+    !code.files &&
+    Object.keys(next).length === 4 &&
+    Object.keys(sourceFiles(code)).every((path) => Object.hasOwn(next, path))
+  ) {
+    return {
+      html: "",
+      js: "",
+      css: next["src/styles.css"],
+      react: {
+        app: next["src/App.jsx"],
+        view: next["src/components/View.jsx"],
+        logic: next["src/logic.js"],
+      },
+    };
+  }
+  return { html: "", css: "", js: "", files: next };
 }
 
 const manifest = {
@@ -40,8 +50,8 @@ const manifest = {
 const scaffold = {
   "src/main.jsx": `import React from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App.jsx";
 import "./styles.css";
+import App from "./App.jsx";
 
 createRoot(document.getElementById("root")).render(<App />);
 `,
@@ -58,7 +68,6 @@ createRoot(document.getElementById("root")).render(<App />);
   </body>
 </html>
 `,
-  "package.json": JSON.stringify(manifest, null, 2) + "\n",
   "vite.config.js": `import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -82,10 +91,9 @@ npm run dev
 \`\`\`
 
 - src/main.jsx 挂载 React 应用并加载样式。
-- src/App.jsx 组织应用状态和交互。
-- src/components/View.jsx 渲染界面组件。
-- src/logic.js 处理业务数据与计算。
-- src/styles.css 控制布局和视觉样式。
+- src/App.jsx 是根组件，其他组件、业务逻辑和数据从这里按需导入。
+- src/styles.css 为全局样式。额外 CSS 随对应组件引入。
+- package.json 中的第三方依赖由本版本实际使用的导入生成。
 
 ## 构建与预览
 
@@ -99,8 +107,26 @@ npm run preview
 };
 
 export function projectFiles(code: AppCode): Record<string, string> {
-  if (!code.react) throw new Error("请先通过对话将旧版应用升级为 React 项目。");
-  return { ...sourceFiles(code), ...scaffold };
+  if (!code.react && !code.files) throw new Error("请先通过对话将旧版应用升级为 React 项目。");
+  const source = sourceFiles(code);
+  const { dependencies, order } = analyzeProject(source);
+  const pkg = { ...manifest, dependencies: { ...manifest.dependencies, ...dependencies } };
+  const ordered = ["src/App.jsx", ...order.filter((path) => path !== "src/App.jsx")];
+  const modules = Object.fromEntries(ordered.map((path) => [path, source[path]]));
+  const list = Object.entries(dependencies)
+    .map(([name, version]) => "- " + name + "@" + version)
+    .join("\n");
+  return {
+    ...modules,
+    ...scaffold,
+    "package.json": JSON.stringify(pkg, null, 2) + "\n",
+    "README.md":
+      scaffold["README.md"] +
+      "\n## 项目文件\n\n" +
+      ordered.map((path) => "- " + path).join("\n") +
+      "\n" +
+      (list ? "\n## 额外依赖\n\n" + list + "\n" : ""),
+  };
 }
 
 export function projectZip(code: AppCode): Uint8Array {

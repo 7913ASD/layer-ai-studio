@@ -1,14 +1,16 @@
-import { compileReact, previewScript, type ReactSource } from "./react-project.ts";
+import { analyzeProject, previewScript, type ReactSource } from "./react-project.ts";
+import { legacySources } from "./file-policy.ts";
 
-export type AppCode = { html: string; css: string; js: string; react?: ReactSource };
-const cache = new WeakMap<ReactSource, { source: string; result: string }>();
-function compiled(project: ReactSource) {
-  const source = JSON.stringify([project.logic, project.view, project.app]);
-  const found = cache.get(project);
-  if (found?.source === source) return found.result;
-  const result = compileReact(project);
-  cache.set(project, { source, result });
-  return result;
+export type AppCode = {
+  html: string;
+  css: string;
+  js: string;
+  react?: ReactSource;
+  files?: Record<string, string>;
+};
+function planFor(code: AppCode) {
+  if (code.files) return analyzeProject(code.files);
+  if (code.react) return analyzeProject(legacySources(code.react, code.css));
 }
 export type Check = {
   rule: string;
@@ -27,20 +29,25 @@ const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 140);
 function structureIssue(code: AppCode): string {
   if (!code || [code.html, code.css, code.js].some((v) => typeof v !== "string"))
     return "html、css 和 js 必须都是字符串";
-  const { css, react } = code;
-  let { html, js } = code;
-  if (react !== undefined) {
-    if (
-      !react ||
-      html ||
-      js ||
-      !css.trim() ||
-      [react.app, react.view, react.logic].some((part) => typeof part !== "string" || !part.trim()) ||
-      JSON.stringify(code).length > 48000
-    )
-      return "React 项目必须包含 App.jsx、View.jsx、logic.js、styles.css 且不能混入旧脚本";
-    html = react.app + "\n" + react.view;
-    js = html + "\n" + react.logic;
+  let { css, html, js } = code;
+  const project = code.files !== undefined || code.react !== undefined;
+  if (project) {
+    if (html || js || (code.files !== undefined && (!code.files || code.react !== undefined || css)))
+      return "请只提交一份 React 源码，不能混入旧版字段";
+    if (code.react !== undefined && (!code.react || !css.trim())) return "旧版 React 项目缺少有效源码";
+    try {
+      const plan = planFor(code);
+      if (!plan) return "缺少 React 项目";
+      const files: Record<string, string> = code.files ?? legacySources(code.react!, code.css);
+      css = plan.css;
+      js = plan.order
+        .filter((p) => !p.endsWith(".css"))
+        .map((p) => files[p])
+        .join("\n");
+      html = js;
+    } catch (error) {
+      return error instanceof Error ? error.message : "React 源码无法编译";
+    }
     if (
       /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|eval|Function|require|localStorage|sessionStorage)\b/.test(
         js,
@@ -73,20 +80,13 @@ function structureIssue(code: AppCode): string {
   )
     return "页面只能使用内联资源";
   if (
-    (!react && /\bimport\s+(?:["'{*]|\w+\s+from\b)/.test(js)) ||
+    (!project && /\bimport\s+(?:["'{*]|\w+\s+from\b)/.test(js)) ||
     /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|eval|import)\s*\(/.test(js) ||
     /\bwindow\s*\.\s*(?:open\s*\(|parent\b|top\b)|\b(?:parent|top|opener)\s*\.\s*(?:postMessage|location|document)\b|\blocation\s*(?:\.\s*(?:href\s*=|replace\s*\(|assign\s*\()|=(?!=))/.test(
       js,
     )
   )
     return "请移除网络请求、动态执行、跳转或跨窗口访问";
-  if (react) {
-    try {
-      compiled(react);
-    } catch (error) {
-      return error instanceof Error ? error.message : "React 源码无法编译";
-    }
-  }
   return "";
 }
 
@@ -98,7 +98,8 @@ export function validateCode(code: AppCode): Check[] {
       rule: "页面结构与资源",
       source: "server",
       status: issue ? "fail" : "pass",
-      expected: code?.react ? "React 组件与业务模块可独立编译" : "独立运行的 HTML、CSS 和 JS",
+      expected:
+        code?.files || code?.react ? "React 组件与业务模块可独立编译" : "独立运行的 HTML、CSS 和 JS",
       actual: issue || "结构检查通过",
       durationMs: Date.now() - start,
     },
@@ -109,12 +110,14 @@ const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
 
 function documentFor(code: AppCode, probe = ""): string {
-  const html = code.react ? '<div id="root"></div>' : code.html;
-  const js = code.react ? previewScript(compiled(code.react)) : code.js;
+  const project = planFor(code);
+  const html = project ? '<div id="root"></div>' : code.html;
+  const js = project ? previewScript(project) : code.js;
+  const css = project?.css ?? code.css;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
-${probe}<style>${code.css}</style></head>
+${probe}<style>${css}</style></head>
 <body>${html}<script>
 ${js}
 </script></body></html>`;

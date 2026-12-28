@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { counter, snapshot } from "./fixtures/react-project.mjs";
+import {
+  fileCounter,
+  fileSnapshot,
+  appPath,
+  viewPath,
+  logicPath,
+  cssPath,
+} from "./fixtures/files-project.mjs";
+import { catalogPrompt } from "../lib/catalog.mjs";
 import { generate, ProviderError } from "../lib/provider.ts";
 
 const input = { key: "mock-secret", prompt: "做一个计数器", scenario: "generic" };
-const page = counter();
-const code = snapshot(page);
+const page = fileCounter();
+const code = fileSnapshot(page);
 
 function completion(content = JSON.stringify(page), reason = "stop") {
   return Response.json({
@@ -50,15 +59,15 @@ test("一次 POST 生成 React 工程源码，通用场景不携带示例，密�
     model: "deepseek-flash",
     thinking: { type: "disabled" },
     response_format: { type: "json_object" },
-    max_tokens: 4096,
+    max_tokens: 5500,
   });
   assert.deepEqual(
     messages.map(({ role }) => role),
     ["system", "user"],
   );
   assert.deepEqual(JSON.parse(messages[1].content), { prompt: input.prompt });
-  for (const path of ["src/App.jsx", "src/components/View.jsx", "src/logic.js", "src/styles.css"])
-    assert.ok(messages[0].content.includes(path));
+  for (const name of [appPath, cssPath, "base.files", "remove", catalogPrompt()])
+    assert.ok(messages[0].content.includes(name));
 });
 
 test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码与反馈", async (t) => {
@@ -91,7 +100,7 @@ test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码�
   assert.equal(v2.model, "model-override");
   assert.deepEqual(JSON.parse(v2.messages[1].content), {
     prompt,
-    base: { ...code.react, css: code.css },
+    base: { files: code.files },
     feedback,
   });
 });
@@ -99,21 +108,29 @@ test("请求分析仅提供 A 的原始日志，追改仅携带上一版代码�
 test("旧版仅作迁移输入，合并引用仅携带四份源码，不携带元数据", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => completion());
   const legacy = { html: "<main>旧版</main>", css: "body{}", js: "void 0" };
+  const fixed = snapshot();
   const result = await generate({
     ...input,
     base: { ...legacy, title: "private" },
-    reference: { ...code, react: { ...code.react, metadata: "private" }, prompt: "private" },
+    reference: { ...fixed, react: { ...fixed.react, metadata: "private" }, prompt: "private" },
   });
   const messages = JSON.parse(fetch.mock.calls[0].arguments[1].body).messages;
   assert.deepEqual(JSON.parse(messages[1].content), {
     prompt: input.prompt,
     base: legacy,
-    reference: { ...code.react, css: code.css },
+    reference: {
+      files: {
+        [appPath]: fixed.react.app,
+        "src/components/View.jsx": fixed.react.view,
+        "src/logic.js": fixed.react.logic,
+        [cssPath]: fixed.css,
+      },
+    },
   });
   assert.match(messages[0].content, /迁移/);
   assert.equal(result.html, "");
   assert.equal(result.js, "");
-  assert.deepEqual(result.react, code.react);
+  assert.deepEqual(result.files, code.files);
 });
 
 test("缺少密钥时不调用服务，HTTP 失败时不重试或转发原文", async (t) => {
@@ -162,11 +179,13 @@ test("拦截不完整、超长与无效响应，区分被截断的结果", async
       }),
     ),
     completion(JSON.stringify({ ...page, html: "<p>混合内容</p>" })),
-    completion(JSON.stringify({ ...page, app: " " })),
-    completion(JSON.stringify({ ...page, logic: false })),
-    completion(JSON.stringify({ ...page, view: undefined })),
-    completion(JSON.stringify({ ...page, logic: "x".repeat(24_001) })),
-    completion(JSON.stringify({ ...page, css: undefined })),
+    completion(JSON.stringify(counter())),
+    completion(JSON.stringify({ ...page, files: null })),
+    completion(JSON.stringify({ ...page, files: [] })),
+    completion(JSON.stringify({ ...page, files: { ...page.files, [appPath]: " " } })),
+    completion(JSON.stringify({ ...page, files: { ...page.files, [logicPath]: false } })),
+    completion(JSON.stringify({ ...page, files: { ...page.files, [cssPath]: undefined } })),
+    completion(JSON.stringify({ ...page, files: { ...page.files, [viewPath]: "x".repeat(36_001) } })),
     completion(JSON.stringify({ ...page, summary: "x".repeat(500) })),
   ]) {
     await assert.rejects(generate(input), checkError("invalid_output"));
@@ -183,4 +202,82 @@ test("网络与超时错误隐藏底层异常", async (t) => {
   failure = new DOMException("raw-response", "TimeoutError");
   await assert.rejects(generate(input), checkError("timeout"));
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("按路径新增、改写与显式删除，未改内容逐字保留，不修改基准或参考", async (t) => {
+  const base = fileSnapshot();
+  base.files[cssPath] += "\n";
+  const original = structuredClone(base);
+  const target = "src/panels/Amount.jsx";
+  const changes = {
+    [appPath]: base.files[appPath].replace(viewPath.slice(4), target.slice(4)),
+    [target]: base.files[viewPath],
+  };
+  let delta = { ...page, files: changes, remove: [viewPath] };
+  const fetch = t.mock.method(globalThis, "fetch", async () => completion(JSON.stringify(delta)));
+  const result = await generate({ ...input, base, reference: fileSnapshot(fileCounter(5)) });
+  const expected = { ...original.files, ...changes };
+  delete expected[viewPath];
+  assert.deepEqual(result.files, expected);
+  assert.deepEqual(base, original);
+  assert.equal(result.remove, undefined);
+  assert.deepEqual(
+    JSON.parse(JSON.parse(fetch.mock.calls[0].arguments[1].body).messages[1].content).reference,
+    { files: fileCounter(5).files },
+  );
+
+  delta = { title: "修改样式", summary: "只改颜色", files: { [cssPath]: "body{color:red}\n" } };
+  const revised = await generate({ ...input, base: result });
+  assert.deepEqual(revised.files, { ...expected, ...delta.files });
+  assert.deepEqual(result.files, expected);
+});
+
+test("旧 React 快照也可单文件增量修改，迁移后只保留文件映射", async (t) => {
+  const fixed = snapshot();
+  const files = { "src/logic.js": "export function increment(n) { return n + 2; }" };
+  t.mock.method(globalThis, "fetch", async () => completion(JSON.stringify({ ...page, files })));
+  const next = await generate({ ...input, base: fixed });
+  assert.equal(next.react, undefined);
+  assert.deepEqual(next.files, {
+    [appPath]: fixed.react.app,
+    "src/components/View.jsx": fixed.react.view,
+    [cssPath]: fixed.css,
+    ...files,
+  });
+});
+
+test("增量边界按合并后的快照检查，拒绝冲突、错误删除、路径逃逸、重名和超限", async (t) => {
+  let patch;
+  const base = fileSnapshot();
+  const original = structuredClone(base);
+  const update = { [cssPath]: "main{}" };
+  t.mock.method(globalThis, "fetch", async () => completion(JSON.stringify({ ...page, ...patch })));
+  for (patch of [
+    { files: {} },
+    { files: update, remove: null },
+    { files: update, remove: viewPath },
+    { files: update, remove: [viewPath, viewPath] },
+    { files: update, remove: ["src/missing.js"] },
+    { files: update, remove: [cssPath] },
+    { files: {}, remove: [appPath] },
+    { files: {}, remove: [cssPath] },
+    { files: { [cssPath]: "" } },
+    { files: { [viewPath]: 10 } },
+    { files: { [logicPath]: "code\0" } },
+    { files: { "src/APP.jsx": "conflict" } },
+    { files: { "../src/App.jsx": "bad" } },
+    { files: { "src/main.jsx": "bad" } },
+    { files: { "src/node_modules/helper.js": "bad" } },
+    { files: { "package.json": "bad" } },
+    { files: { ["__proto__"]: "bad" } },
+    {
+      files: Object.fromEntries(
+        Array.from({ length: 21 }, (_, i) => ["src/x" + i + ".js", "export default 1"]),
+      ),
+    },
+    { files: { "src/a.js": "x".repeat(24_000), "src/b.js": "x".repeat(23_500) } },
+  ]) {
+    await assert.rejects(generate({ ...input, base }), checkError("invalid_output"));
+    assert.deepEqual(base, original);
+  }
 });

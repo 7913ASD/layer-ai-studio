@@ -5,6 +5,7 @@ import { recipeBody, auditRecipe, codeBody, ruleName } from "./acceptance";
 import type { Recipe } from "./studio-bridge";
 import type { Trace, Choice } from "./types";
 import { generate, ProviderError } from "./provider";
+import { legacySources } from "./file-policy";
 import { plan, validateCode, type AppCode, type Check } from "./preview";
 import type { Project, Run, Scenario, Finding } from "./types";
 
@@ -124,6 +125,20 @@ function attach(r: Row, arr: Check[]): Finding[] {
     })),
   ];
 }
+// Count the actual changes after merging. Model summaries are descriptive,
+// not the source of truth for which files were preserved or removed.
+function fileChanges(base: AppCode | undefined, files: Record<string, string>) {
+  const paths = Object.keys(files);
+  if (!base?.files && !base?.react) return "共 " + paths.length + " 个源码文件";
+  const before: Record<string, string> = base.files ?? legacySources(base.react!, base.css);
+  const added = paths.filter((path) => !Object.hasOwn(before, path)).length;
+  const changed = paths.filter(
+    (path) => Object.hasOwn(before, path) && before[path] !== files[path],
+  ).length;
+  const removed = Object.keys(before).filter((path) => !Object.hasOwn(files, path)).length;
+  return "共 " + paths.length + " 个文件 · 新增 " + added + " · 修改 " + changed + " · 删除 " + removed;
+}
+
 function inspector(prompt: string, base: Scenario | undefined, requested: Scenario): Scenario {
   const logs = requested !== "generic" || (base && base !== "generic");
   if (!logs) return "generic";
@@ -400,7 +415,7 @@ async function route(
         r.revision,
       ).run();
       if (!res.meta.changes) return fail(r, "项目已变更或生成超时，请重试。");
-      event("结构检查通过", "候选已保存，等待浏览器检查");
+      event("结构检查通过", fileChanges(base, draft.files));
       return result(r.id);
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
@@ -444,7 +459,12 @@ async function route(
           });
           const issue = validateCode(code).find((c) => c.status !== "pass");
           const tokens = usage.input + usage.output;
-          event(label, issue?.actual || "结构检查通过 · " + tokens + " tokens", undefined, !!issue);
+          event(
+            label,
+            issue?.actual || fileChanges(base, code.files) + " · " + tokens + " tokens",
+            undefined,
+            !!issue,
+          );
           return {
             ...slot,
             ms: Date.now() - started,
@@ -501,8 +521,12 @@ async function route(
     if (project.current !== req.baseVersionId || project.revision !== req.revision) throw conflict();
     const base = project.current ? await version(project.current) : undefined;
     if (req.mode === "manual" && (!base || !req.code)) throw new Problem(400, "请从已有版本开始编辑。");
-    if (req.mode === "manual" && base?.code.react && !req.code?.react)
-      throw new Problem(400, "请保留 React 项目的组件和业务模块。");
+    if (
+      req.mode === "manual" &&
+      !req.code?.files &&
+      (base?.code.files || (base?.code.react && !req.code?.react))
+    )
+      throw new Problem(400, "请保留 React 项目的源文件。");
     if (req.mode === "merge" && (!base || !req.referenceId || req.referenceId === project.current))
       throw new Problem(400, "请选择另一版本作为参考。");
     const reference = req.mode === "merge" ? await version(req.referenceId!) : undefined;

@@ -3,7 +3,15 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
-import { counter, snapshot } from "./fixtures/react-project.mjs";
+import { snapshot as v3Snapshot } from "./fixtures/react-project.mjs";
+import {
+  fileCounter as counter,
+  fileSnapshot as snapshot,
+  appPath,
+  cssPath,
+  logicPath,
+  viewPath,
+} from "./fixtures/files-project.mjs";
 import { plan } from "../lib/preview.ts";
 
 const bundle = await build({
@@ -117,7 +125,7 @@ async function setup(t, limits = {}) {
   return { env, DB, api, path, request, check, publish, fetch, respond, requests };
 }
 
-const sources = (code) => ({ ...code.react, css: code.css });
+const sources = (code) => ({ files: code.files });
 const draft = (revision = 0, baseVersionId = null) => ({
   revision,
   baseVersionId,
@@ -344,11 +352,12 @@ test("用例跨刷新保存，手动版本缺失或伪报预期时保留旧版�
   await api("/recipes", { revision: 1, recipes: [] }, 409);
   const d = await api();
   assert.deepEqual(d.recipes, [recipe]);
+  const edited = { ...v1.code, files: { ...v1.code.files, [cssPath]: "main{color:red}" } };
   const edit = () =>
     api("/runs", {
       ...draft(2, v1.artifact),
       mode: "manual",
-      code: { ...v1.code, css: "main{color:red}" },
+      code: edited,
     });
   const first = await edit();
   assert.deepEqual(first.recipes, d.recipes);
@@ -363,7 +372,7 @@ test("用例跨刷新保存，手动版本缺失或伪报预期时保留旧版�
   const saved = await check(second, [...passes, replayed(recipe, "¥25")]);
   assert.equal(saved.state, "ready");
   assert.equal(saved.tokens, 0);
-  assert.deepEqual((await api()).code, { ...v1.code, css: "main{color:red}" });
+  assert.deepEqual((await api()).code, edited);
   assert.equal(saved.timeline.at(-1).label, "版本已保存");
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -544,8 +553,11 @@ test("React 手改拒绝丢件和降级，旧模型响应连续两次均不写�
   for (const code of [
     old,
     { ...one.code, js: "void 0" },
-    { ...one.code, react: { ...one.code.react, app: "" } },
-    { ...one.code, react: { ...one.code.react, logic: undefined } },
+    v3Snapshot(),
+    { ...one.code, react: v3Snapshot().react },
+    { ...one.code, files: { ...one.code.files, [appPath]: "" } },
+    { ...one.code, files: { ...one.code.files, [cssPath]: undefined } },
+    { ...one.code, files: { ...one.code.files, "src/../test.js": "void 0" } },
   ])
     await api("/runs", { ...draft(1, one.artifact), mode: "manual", code }, 400);
   fetch.mock.mockImplementation(async () =>
@@ -571,7 +583,8 @@ test("React 手改拒绝丢件和降级，旧模型响应连续两次均不写�
 
 test("模块导入与导出不符时修复刚生成的源码，检查通过前不产生版本", async (t) => {
   const { api, check, fetch, requests } = await setup(t);
-  const broken = { ...counter(9), logic: "export function other(n) { return n + 1 }" };
+  const broken = counter(9);
+  broken.files[logicPath] = "export function other(n) { return n + 1 }";
   fetch.mock.mockImplementationOnce(async () =>
     Response.json({
       choices: [{ finish_reason: "stop", message: { content: JSON.stringify(broken) } }],
@@ -585,4 +598,136 @@ test("模块导入与导出不符时修复刚生成的源码，检查通过前�
   assert.equal((await api()).versions.length, 0);
   assert.equal((await check(fixed)).state, "ready");
   assert.deepEqual((await api()).code, snapshot(counter(1)));
+});
+
+function changeOnce(fetch, files, remove = [], offset = 0) {
+  fetch.mock.mockImplementationOnce(
+    async () =>
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({ title: "计数器", summary: "调整组件", files, remove }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }),
+    fetch.mock.callCount() + offset,
+  );
+}
+const modelInput = (fetch, i) =>
+  JSON.parse(JSON.parse(fetch.mock.calls[i].arguments[1].body).messages[1].content);
+
+test("增量移动组件仅替换改动文件，读回与恢复保留每版完整快照", async (t) => {
+  const { api, publish, fetch, check } = await setup(t);
+  const first = await publish();
+  const path = "src/ui/new/Button.jsx";
+  const delta = {
+    [appPath]: first.code.files[appPath].replace(viewPath.slice(4), path.slice(4)),
+    [path]: first.code.files[viewPath],
+  };
+  changeOnce(fetch, delta, [viewPath]);
+  const changed = await api("/runs", draft(1, first.artifact));
+  const files = { ...first.code.files, ...delta };
+  delete files[viewPath];
+  assert.deepEqual(changed.code.files, files);
+  assert.match(
+    changed.timeline.find((event) => event.label === "结构检查通过").note,
+    /新增 1 · 修改 1 · 删除 1/,
+  );
+  assert.deepEqual((await api()).code, first.code);
+  assert.equal((await check(changed)).state, "ready");
+  assert.deepEqual((await api()).code, snapshot({ files }));
+  assert.deepEqual((await api("/versions/" + first.artifact)).code, first.code);
+  await api("/restore", { revision: 2, versionId: first.artifact });
+  assert.deepEqual((await api()).code, first.code);
+  assert.deepEqual((await api("/versions/" + changed.artifact)).code, changed.code);
+});
+
+test("无效删除仅重试一次，沿用原基准，不向用户泄露错误响应", async (t) => {
+  const { api, publish, fetch, check } = await setup(t);
+  const first = await publish();
+  changeOnce(fetch, {}, ["src/missing-secret.js"]);
+  const css = "main{padding:2px}";
+  changeOnce(fetch, { [cssPath]: css }, [], 1);
+  const fixed = await api("/runs", draft(1, first.artifact));
+  assert.equal(fixed.state, "checking");
+  assert.equal(fixed.attempt, 2);
+  assert.equal(fixed.tokens, 30);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.deepEqual(modelInput(fetch, 2).base.files, first.code.files);
+  assert.deepEqual(fixed.code.files, { ...first.code.files, [cssPath]: css });
+  assert.doesNotMatch(JSON.stringify(fixed), /missing-secret/);
+  assert.equal((await check(fixed)).state, "ready");
+});
+
+test("删除被引用文件会触发模块校验，修复基于失败快照恢复文件", async (t) => {
+  const { api, publish, fetch, check } = await setup(t);
+  const first = await publish();
+  changeOnce(fetch, {}, [logicPath]);
+  const logic = "export function increment(n) { return n + 2 }";
+  changeOnce(fetch, { [logicPath]: logic }, [], 1);
+  const fixed = await api("/runs", draft(1, first.artifact));
+  assert.equal(fixed.attempt, 2);
+  const { base, feedback } = modelInput(fetch, 2);
+  assert.equal(Object.hasOwn(base.files, logicPath), false);
+  assert.ok(feedback);
+  assert.deepEqual(fixed.code.files, { ...first.code.files, [logicPath]: logic });
+  assert.deepEqual((await api()).code, first.code);
+  assert.equal((await check(fixed)).state, "ready");
+});
+
+test("两个增量候选从同一基准独立合并，只持久化选中的文件集", async (t) => {
+  const { api, publish, fetch } = await setup(t);
+  const first = await publish();
+  const style = { [cssPath]: "button{padding:1rem}" };
+  const logic = { [logicPath]: "export function increment(n) { return n + 3 }" };
+  changeOnce(fetch, style);
+  changeOnce(fetch, logic, [], 1);
+  const race = await api("/runs", { ...draft(1, first.artifact), mode: "race" });
+  const [left, right] = race.choices;
+  assert.deepEqual(left.code.files, { ...first.code.files, ...style });
+  assert.deepEqual(right.code.files, { ...first.code.files, ...logic });
+  assert.deepEqual(modelInput(fetch, 1).base, modelInput(fetch, 2).base);
+  await api("/runs/" + race.id + "/checks", { artifactId: right.id, checks: passes });
+  assert.deepEqual((await api()).code, right.code);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("v3 旧项目增量升级时原始 JSX 逐字保留，历史版仍是固定四份源码", async (t) => {
+  const { DB, api, publish, fetch } = await setup(t);
+  const initial = await publish();
+  const old = v3Snapshot();
+  DB.prepare("UPDATE versions SET code=? WHERE id=?").bind(JSON.stringify(old), initial.artifact).run();
+  const css = "body{margin:0}";
+  changeOnce(fetch, { [cssPath]: css });
+  const next = await publish(1, initial.artifact);
+  assert.deepEqual(next.code.files, {
+    [appPath]: old.react.app,
+    "src/components/View.jsx": old.react.view,
+    "src/logic.js": old.react.logic,
+    [cssPath]: css,
+  });
+  assert.deepEqual((await api("/versions/" + initial.artifact)).code, old);
+});
+
+test("双候选中一个非法依赖被独立拒绝，另一个可用且不会触发修复", async (t) => {
+  const { api, publish, fetch } = await setup(t);
+  const first = await publish();
+  changeOnce(fetch, { [logicPath]: 'import increment from "unknown-package"; export { increment };' });
+  const style = { [cssPath]: "button{padding:1rem}" };
+  changeOnce(fetch, style, [], 1);
+  const race = await api("/runs", { ...draft(1, first.artifact), mode: "race" });
+  const [bad, good] = race.choices;
+  assert.equal(bad.code, undefined);
+  assert.ok(bad.error);
+  assert.deepEqual(good.code.files, { ...first.code.files, ...style });
+  const path = "/runs/" + race.id + "/checks";
+  await api(path, { artifactId: bad.id, checks: passes }, 409);
+  assert.deepEqual((await api()).code, first.code);
+  await api(path, { artifactId: good.id, checks: passes });
+  assert.deepEqual((await api()).code, good.code);
+  assert.equal(fetch.mock.callCount(), 3);
 });

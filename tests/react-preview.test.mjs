@@ -4,7 +4,8 @@ import { posix } from "node:path";
 import { build } from "esbuild";
 import { previewRuntime } from "../scripts/preview-runtime.mjs";
 import { validateCode, previewDocument } from "../lib/preview.ts";
-import { projectFiles } from "../lib/project-files.ts";
+import { catalog } from "../lib/catalog.mjs";
+import { projectFiles, sourceFiles } from "../lib/project-files.ts";
 import { patchJSX } from "../lib/jsx-edit.ts";
 import { gallery } from "../lib/gallery.ts";
 import { snapshot } from "./fixtures/react-project.mjs";
@@ -77,7 +78,8 @@ test("all gallery projects have the same buildable ESM graph as their previews",
           name: "exported-sources",
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, ({ path, importer }) => {
-              if (path === "react" || path === "react-dom/client") return { path, external: true };
+              if (path === "react" || path === "react-dom/client" || Object.hasOwn(catalog, path))
+                return { path, external: true };
               return { path: posix.join(posix.dirname(importer), path), namespace: "zip" };
             });
             builder.onLoad({ filter: /.*/, namespace: "zip" }, ({ path }) => {
@@ -96,8 +98,7 @@ test("all gallery projects have the same buildable ESM graph as their previews",
         .map((p) => "zip:" + p)
         .sort(),
     );
-    assert.equal(files["src/App.jsx"], code.react.app);
-    assert.equal(files["src/logic.js"], code.react.logic);
+    for (const [path, body] of Object.entries(sourceFiles(code))) assert.equal(files[path], body);
   }
 });
 

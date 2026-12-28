@@ -106,6 +106,52 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "html",
+            "css",
+            "js",
+            "files"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "html": {
+              "const": ""
+            },
+            "css": {
+              "const": ""
+            },
+            "js": {
+              "const": ""
+            },
+            "files": {
+              "type": "object",
+              "required": [
+                "src/App.jsx",
+                "src/styles.css"
+              ],
+              "maxProperties": 24,
+              "propertyNames": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^src/(?:[A-Za-z0-9_-]+/){0,5}[A-Za-z0-9_-]+\\.(?:jsx|js|css)$",
+                "not": {
+                  "pattern": "^src/[mM][aA][iI][nN]\\.jsx$"
+                }
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 36000,
+                "pattern": "\\S",
+                "not": {
+                  "pattern": "\\u0000"
+                }
+              }
+            }
+          }
         }
       ]
     }

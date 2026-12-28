@@ -29,11 +29,13 @@ import {
 import { type AppCode, type Check, previewDocument } from "@/lib/preview";
 import { api } from "@/lib/use-studio";
 import { projectFiles, sourceFiles } from "@/lib/project-files";
-import { SourceEditor, type SourceSave } from "./SourceEditor";
+import { SourceEditor, DependencyGuide, type SourceSave } from "./SourceEditor";
 import { replayRecipe, type Recipe } from "@/lib/studio-bridge";
 import type { Detail, Version } from "@/lib/types";
 import {
   changes,
+  fileTree,
+  type ProjectNode,
   commonCases,
   findCounterexample,
   probes,
@@ -67,62 +69,75 @@ function highlight(line: string) {
     );
   });
 }
+function ProjectTree({
+  entries,
+  selected,
+  choose,
+}: {
+  entries: ProjectNode[];
+  selected: string;
+  choose: (path: string) => void;
+}) {
+  return entries.map(({ path, name, children }) => {
+    if (children)
+      return (
+        <details key={path} open>
+          <summary className="lx-folder" title={path}>
+            <ChevronDown />
+            <FolderOpen />
+            <span>{name}</span>
+          </summary>
+          <div className="lx-children">
+            <ProjectTree entries={children} selected={selected} choose={choose} />
+          </div>
+        </details>
+      );
+    const Icon = name.endsWith(".md") ? FileText : name.endsWith(".json") ? FileJson : FileCode2;
+    return (
+      <button
+        key={path}
+        aria-current={path === selected ? "true" : undefined}
+        aria-label={path}
+        title={path}
+        onClick={() => choose(path)}
+      >
+        <Icon className={"lx-ext-" + name.split(".").at(-1)} />
+        <span>{name}</span>
+      </button>
+    );
+  });
+}
+
 export function SourceView({ code, save }: { code: AppCode; save?: SourceSave }) {
   const [editing, setEditing] = useState(false);
+  const isReact = !!(code.react || code.files);
   const files = useMemo<Record<string, string>>(
-    () => (code.react ? projectFiles(code) : { "index.html": previewDocument(code) }),
-    [code],
+    () => (isReact ? projectFiles(code) : { "index.html": previewDocument(code) }),
+    [code, isReact],
   );
   const [selected, setSelected] = useState("src/App.jsx");
   const pre = useRef<HTMLPreElement>(null);
   const paths = Object.keys(files);
   const path = paths.includes(selected) ? selected : paths[0];
-  const editable = code.react && save && Object.hasOwn(sourceFiles(code), path);
-  const tree = (folder: string) =>
-    paths
-      .filter((file) => file.slice(0, file.lastIndexOf("/") + 1) === folder)
-      .map((file) => {
-        const Icon = file.endsWith(".md") ? FileText : file.endsWith(".json") ? FileJson : FileCode2;
-        return (
-          <button
-            key={file}
-            aria-current={file === path ? "true" : undefined}
-            aria-label={file}
-            onClick={() => setSelected(file)}
-          >
-            <Icon className={"lx-ext-" + file.split(".").at(-1)} />
-            {file.slice(folder.length)}
-          </button>
-        );
-      });
+  const editable = isReact && save && Object.hasOwn(sourceFiles(code), path);
   return (
     <div className="code">
       <div className="lx-sourceBody">
-        {code.react && (
+        {isReact && (
           <nav className="lx-files" aria-label="项目文件">
             <div className="lx-filesTitle">
               项目文件 <small>{paths.length}</small>
             </div>
-            <div className="lx-folder">
-              <FolderOpen />
-              src
-            </div>
-            <div className="lx-children">
-              {tree("src/")}
-              <div className="lx-folder">
-                <FolderOpen />
-                components
-              </div>
-              <div className="lx-children">{tree("src/components/")}</div>
-            </div>
-            {tree("")}
+            <ProjectTree entries={fileTree(paths)} selected={path} choose={setSelected} />
           </nav>
         )}
         <div className="lx-sourceMain">
           <div className="file">
             <CodeXml />
-            <span className={code.react ? "lx-path" : ""}>{path}</span>
-            {code.react && (
+            <span className={isReact ? "lx-path" : ""} title={path}>
+              {path}
+            </span>
+            {isReact && (
               <div className="lx-pathPicker">
                 <select
                   aria-label="选择源码文件"
@@ -158,9 +173,12 @@ export function SourceView({ code, save }: { code: AppCode; save?: SourceSave })
         <SourceEditor code={code} start={path} save={save} close={() => setEditing(false)} />
       )}
       <div className="lx-sourceFoot">
-        {code.react ? (
+        {isReact ? (
           <>
-            <Terminal /> 解压后运行 <code>npm install</code> 和 <code>npm run dev</code>
+            <DependencyGuide manifest={files["package.json"]} />
+            <span className="lx-runCommands">
+              <Terminal /> 解压后运行 <code>npm install</code> 和 <code>npm run dev</code>
+            </span>
           </>
         ) : (
           <>旧版 HTML 暂不支持导出 React 工程。将它设为当前版本，再通过对话升级即可。</>
@@ -213,7 +231,8 @@ function SourceText({ content }: { content: string }) {
   return lines;
 }
 
-const displayName = (file: string) => (file.includes("/") ? file : file.toUpperCase());
+const displayName = (file: string) => (/^(html|css|js)$/.test(file) ? file.toUpperCase() : file);
+const fileStatus = (kind: string) => (kind === "added" ? "新增 " : kind === "deleted" ? "删除 " : "");
 
 type Pair = { before: AppCode; after: AppCode };
 export function DiffView({ before, after }: Pair) {
@@ -231,8 +250,17 @@ export function DiffView({ before, after }: Pair) {
             全部
           </button>
           {changed.map((f) => (
-            <button key={f.file} aria-pressed={f.file === file} onClick={() => setSelected(f.file)}>
-              {displayName(f.file)} <b>+{f.added}</b> <i>−{f.removed}</i>
+            <button
+              key={f.file}
+              title={f.file}
+              aria-pressed={f.file === file}
+              onClick={() => setSelected(f.file)}
+            >
+              <span>
+                {fileStatus(f.kind)}
+                {displayName(f.file)}
+              </span>{" "}
+              <b>+{f.added}</b> <i>−{f.removed}</i>
             </button>
           ))}
         </div>
@@ -246,7 +274,10 @@ export function DiffView({ before, after }: Pair) {
           .filter((f) => file === "all" || f.file === file)
           .map((f) => (
             <section key={f.file}>
-              <div className="lx-fileLabel">{displayName(f.file)} · 旧行号 / 新行号</div>
+              <div className="lx-fileLabel">
+                {fileStatus(f.kind)}
+                {displayName(f.file)} · 旧行号 / 新行号
+              </div>
               {f.rows.map((row, i) => {
                 const kind = !row.left ? "plus" : !row.right ? "minus" : "same";
                 if (!full && kind === "same") return null;

@@ -42,6 +42,7 @@ import type { Run, Scenario, Version } from "@/lib/types";
 import { report } from "@/lib/report";
 import { Gallery, PublicApp, ShareModal } from "@/components/Sharing";
 import { SourceView, Counterexample, VersionExplorer } from "@/components/Compare";
+import { DependencyGuide } from "@/components/SourceEditor";
 import { LiveCanvas } from "@/components/LiveCanvas";
 import { Timeline, RacePicker } from "@/components/Workflow";
 import type { Recipe } from "@/lib/studio-bridge";
@@ -117,7 +118,8 @@ function Help({ close }: { close: () => void }) {
         </h3>
         <p>
           告诉 Layer 谁来用、能做什么、喜欢什么风格。点击示例可以先填入需求，再编辑或发送。AI
-          会生成多文件 React 项目。
+          会按需求组织多文件 React 项目，自行选择支持的第三方库。试试让它把 CSV
+          导入和统计图拆成独立文件，再在对话中要求移除一项功能。
         </p>
         <h3>
           <ListChecks />
@@ -143,8 +145,8 @@ function Help({ close }: { close: () => void }) {
           在本地运行
         </h3>
         <p>
-          在「源码」中直接修改组件、逻辑和样式，通过验收后保存为新版本。点击「导出 React
-          ZIP」，解压后检查源码，用 Node.js 22.12 或更新版本依次运行 <code>npm install</code> 和{" "}
+          在「源码」中查看项目依赖。点击「编辑源码」可添加、修改或删除源文件，通过验收后保存为新版本。点击「导出
+          React ZIP」，解压后检查源码，用 Node.js 22.12 或更新版本依次运行 <code>npm install</code> 和{" "}
           <code>npm run dev</code>。旧版 HTML 项目可先点击「升级 React」，确认并发送需求后生成新版本。
         </p>
         <h3>
@@ -289,6 +291,8 @@ const dateLabel = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   }).format(t);
+const packageExample =
+  "做一个 CSV 收支分析应用，支持粘贴日期、类别和金额三列数据，内置示例，按类别筛选并展示收支条形图。把数据解析、计算和图表组件放在各自的目录里，使用 papaparse 解析 CSV，并用 decimal.js 精确计算金额。";
 function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
   const [choice, setChoice] = useState(-1);
   const [history, setHistory] = useState(false);
@@ -361,17 +365,20 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
                 </svg>
               </span>
             </h1>
-            <p>描述你的需求，让 AI 生成、运行并检查多文件 React 应用。</p>
+            <p>描述你的需求，让 AI 拆分 React 文件、选择依赖并检查应用。</p>
           </div>
           <Composer
-            key={s.failed || choice}
+            key={s.failed + "/" + choice}
             studio={s}
             home
-            initial={suggested[choice]?.text || s.failed}
+            initial={choice === -2 ? packageExample : suggested[choice]?.text || s.failed}
             choose={suggested[choice]?.kind}
             reset={() => setChoice(-1)}
           />
-          <p className="privacy">需求会发送至 DeepSeek，请勿输入敏感信息。</p>
+          <div className="homeNotes">
+            <p className="privacy">需求会发送至 DeepSeek，请勿输入敏感信息。</p>
+            <DependencyGuide onExample={() => setChoice(-2)} />
+          </div>
           <div className="examplesTop">
             <h2>从示例开始</h2>
             <span>点击填入需求</span>
@@ -911,7 +918,7 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                   </IconButton>
                 </>
               )}
-              {code?.react ? (
+              {code?.react || code?.files ? (
                 <Download code={code} />
               ) : code && !s.selected ? (
                 <button

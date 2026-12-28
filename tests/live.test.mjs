@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
+import { gallery } from "../lib/gallery.ts";
+import { patchJSX } from "../lib/jsx-edit.ts";
 const bundle = await build({
   entryPoints: [new URL("../lib/studio-bridge.ts", import.meta.url).pathname],
   write: false,
@@ -316,4 +318,130 @@ test("record only trusted, supported, bounded input and withhold sensitive value
     sent.filter((m) => m.kind === "step").map((m) => m.step),
     [recipe.steps[0]],
   );
+});
+
+const garden = gallery.find((item) => item.id === "garden").code;
+const controls = "src/components/Controls.jsx";
+const styles = "src/styles.css";
+const changeText = (tag, selector, before, text, style = {}) => ({
+  target: { tag, selector, text: before, label: before, index: 0 },
+  text,
+  style,
+});
+
+test("file projects save literal edits in the correct component and style edits in the entry CSS", () => {
+  const previous = structuredClone(garden);
+  const title = changeText(
+    "h1",
+    "#root>main:nth-of-type(1)>section:nth-of-type(1)>h1:nth-of-type(1)",
+    "万花工坊",
+    '茶花 <🌱> {"盛开"}',
+    { color: "#005511" },
+  );
+  const shuffle = changeText("button", '[data-testid="shuffle"]', "✳　换一朵", "再试一次");
+  const next = applyDraft(garden, { theme: 1, edits: [title, shuffle] });
+  assert.deepEqual(garden, previous);
+  assert.deepEqual([next.html, next.js, next.css], ["", "", ""]);
+  assert.equal(next.react, undefined);
+  assert.match(next.files[controls], /茶花 \\u003c🌱\\u003e/);
+  assert.match(next.files[controls], /再试一次/);
+  assert.ok(next.files[styles].startsWith(previous.files[styles]));
+  assert.ok(next.files[styles].includes(title.target.selector));
+  assert.match(next.files[styles], /--accent:/);
+  assert.match(next.files[styles], /color:#005511!important/);
+  for (const path of Object.keys(garden.files))
+    if (path !== controls && path !== styles) assert.equal(next.files[path], garden.files[path]);
+  const again = applyDraft(next, {
+    edits: [changeText("h1", title.target.selector, title.text, "万花工坊")],
+  });
+  assert.match(again.files[controls], /万花工坊/);
+  assert.equal(again.files[styles], next.files[styles]);
+  assert.throws(() => applyDraft(next, { edits: [title] }), /唯一/);
+  assert.throws(() => applyDraft(garden, { edits: [title, title] }), /同一段/);
+  assert.throws(() => applyDraft(garden, { edits: [{ ...title, style: { color: "url(/bad)" } }] }));
+  const large = { ...garden, files: { ...garden.files, [styles]: "p{}" + " ".repeat(35997) } };
+  assert.throws(() => applyDraft(large, { edits: [title] }));
+});
+
+test("duplicate JSX requires an unambiguous native anchor, including nested components", () => {
+  const nested = "src/components/forms/buttons/Submit.jsx";
+  const files = {
+    "src/App.jsx": 'const s = <button id="first">确定</button>;',
+    [nested]: 'const s = <button data-testid={"submit"}>\n  确定\n</button>;',
+    "src/data.js": 'const s = "<button>确定</button>";',
+    "src/styles.css": "button::before { content: '确定' }",
+  };
+  const second = changeText("button", '[data-testid="submit"]', "确定", "发送");
+  const first = changeText("button", "#first", "确定", "继续");
+  assert.throws(
+    () => patchJSX(files, [changeText("button", "body>button:nth-of-type(1)", "确定", "改名")]),
+    /唯一/,
+  );
+  const next = patchJSX(files, [first, second]);
+  assert.match(next["src/App.jsx"], /继续/);
+  assert.match(next[nested], /发送/);
+  assert.equal(next["src/data.js"], files["src/data.js"]);
+  assert.equal(next["src/styles.css"], files["src/styles.css"]);
+  assert.throws(() => patchJSX(files, [changeText("button", "#unknown", "确定", "改名")]), /唯一/);
+});
+
+test("v3 visual edits preserve the fixed component layout", () => {
+  const coffee = gallery.find((item) => item.id === "coffee").code;
+  const next = applyDraft(coffee, {
+    theme: 2,
+    edits: [changeText("h1", "#root>h1:nth-of-type(1)", "燕麦拿铁", "抹茶拿铁")],
+  });
+  assert.match(next.react.view, /抹茶拿铁/);
+  assert.equal(next.react.logic, coffee.react.logic);
+  assert.equal(next.react.app, coffee.react.app);
+  assert.match(next.css, /--accent:/);
+  assert.equal(next.files, undefined);
+});
+
+test("v4 canvas captures mounted React content and offers text editing only for static JSX", async (t) => {
+  const { frame, host } = browser(t);
+  const selected = [];
+  let finish;
+  const done = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const bridge = connectCanvas(
+    frame,
+    garden,
+    "edit",
+    (msg) => {
+      if (msg.kind === "selected") selected.push(msg.item);
+      if (selected.length === 2) finish();
+    },
+    () => assert.fail(),
+  );
+  const { port1, port2 } = new MessageChannel();
+  const timeout = setTimeout(finish, 1000);
+  try {
+    assert.match(frame.srcdoc, /<div id="root"><\/div>/);
+    assert.match(
+      frame.srcdoc,
+      /<\/script><script>document.currentScript.remove\(\);window.dispatchEvent\(new Event\("layer-static"\)\)<\/script><\/body>/,
+    );
+    const [, id] = frame.srcdoc.match(/data-bridge="([^"]+)"/);
+    host.message({ source: frame.contentWindow, origin: "null", data: id, ports: [port2] });
+    for (const [testId, text] of [
+      ["shuffle", "✳　换一朵"],
+      ["violet", "晚霞"],
+    ]) {
+      const item = changeText("button", '[data-testid="' + testId + '"]', text, "").target;
+      port1.postMessage({ kind: "selected", item: { ...item, style: { color: "#ffffff" } } });
+    }
+    await done;
+    assert.equal(selected.length, 2);
+    assert.equal(selected[0].text, "✳　换一朵");
+    assert.equal(selected[1].text, undefined);
+    assert.equal(selected[1].index, -1);
+    assert.equal(selected[1].style.color, "#ffffff");
+  } finally {
+    clearTimeout(timeout);
+    bridge.close();
+    port1.close();
+    port2.close();
+  }
 });

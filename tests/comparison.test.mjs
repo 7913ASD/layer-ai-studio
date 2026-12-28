@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import {
   diffLines,
+  fileTree,
   changes,
   versionTree,
   findCounterexample,
@@ -13,6 +14,8 @@ import {
   probes,
 } from "../lib/comparison.ts";
 import { validateCode } from "../lib/preview.ts";
+import { snapshot } from "./fixtures/react-project.mjs";
+import { sourceFiles } from "../lib/project-files.ts";
 
 test("line diff aligns repeated lines, marks edits, normalizes CRLF and preserves both inputs", () => {
   const before = "one\nsame\nsame\nold\nend";
@@ -199,4 +202,76 @@ test("inconclusive reductions do not certify a minimum, and cancellation stops f
     { name: "AbortError" },
   );
   assert.equal(runs, 1);
+});
+
+test("project tree preserves deeply nested files and duplicate basenames without touching the input", () => {
+  const paths = Object.freeze([
+    "src/App.jsx",
+    "src/views/checkout/cards/price/rows/Item.jsx",
+    "src/views/orders/Item.jsx",
+    "index.html",
+    "src/styles.css",
+    "src/views/checkout/Chart.jsx",
+  ]);
+  const tree = fileTree(paths);
+  assert.deepEqual(
+    tree.map((node) => node.name),
+    ["src", "index.html"],
+  );
+  assert.equal(tree[0].children[0].name, "views");
+  function walk(nodes) {
+    return nodes.flatMap((node) => (node.children ? walk(node.children) : node.path));
+  }
+  assert.deepEqual(walk(tree).sort(), [...paths].sort());
+});
+
+test("project diff distinguishes a moved component and a new library from the unchanged stylesheet", () => {
+  const saved = snapshot();
+  const files = sourceFiles(saved);
+  const next = { html: "", css: "", js: "", files };
+  files["src/App.jsx"] = files["src/App.jsx"].replace(
+    "./components/View.jsx",
+    "./routes/main/View.jsx",
+  );
+  files["src/routes/main/View.jsx"] =
+    'import clsx from "clsx";\n' +
+    files["src/components/View.jsx"].replace("<main>", '<main className={clsx("card")}>');
+  delete files["src/components/View.jsx"];
+  assert.equal(validateCode(next)[0].status, "pass");
+  const diff = changes(saved, next);
+  assert.equal(diff.find((f) => f.file === "src/components/View.jsx").kind, "deleted");
+  assert.equal(diff.find((f) => f.file === "src/routes/main/View.jsx").kind, "added");
+  assert.ok(
+    diff
+      .find((f) => f.file === "package.json")
+      .rows.some((row) => !row.left && row.text.includes("clsx")),
+  );
+  assert.ok(diff.some((f) => f.file === "src/styles.css" && f.added === 0 && f.removed === 0));
+  assert.equal(changes(next, saved).find((f) => f.file === "src/routes/main/View.jsx").kind, "deleted");
+  assert.ok(changes(next, next).every((f) => f.added === 0 && f.removed === 0));
+});
+
+test("a legacy-to-flexible migration keeps CSS aligned and finds shared replay targets across files", () => {
+  const html = '<button data-testid="plus"/><button data-testid="coupon"/>';
+  const labels = '<b data-testid="subtotal"/><b data-testid="discount"/><b data-testid="total"/>';
+  const before = { html: html + labels, css: "button { color: red; }", js: "" };
+  const after = {
+    html: "",
+    css: "",
+    js: "",
+    files: {
+      "src/App.jsx":
+        'import React from "react"; import Totals from "./views/Totals.jsx"; export default function App(){return <main>' +
+        html +
+        "<Totals /></main>}",
+      "src/views/Totals.jsx":
+        'import React from "react"; export default function Totals(){return <div>' + labels + "</div>}",
+      "src/styles.css": before.css,
+    },
+  };
+  assert.equal(validateCode(after)[0].status, "pass");
+  const diff = changes(before, after);
+  assert.ok(diff.some((f) => f.file === "src/styles.css" && f.added === 0 && f.removed === 0));
+  const generic = { scenario: "generic" };
+  assert.equal(commonCases(generic, generic, [before, after])[0].id, "sample-coffee");
 });

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Ajv from "ajv";
-import { plan } from "../lib/preview.ts";
+import { plan, validateCode } from "../lib/preview.ts";
 
 const ajv = new Ajv();
 const schema = (name) =>
@@ -33,6 +33,8 @@ export function verify(record) {
       state !== "ready")
   )
     throw Error("产物与记录不匹配");
+  if (artifact?.payload?.files && validateCode(artifact.payload).some((c) => c.status !== "pass"))
+    throw Error("产物文件清单或模块依赖无效");
   const ids = new Map();
   for (const c of checks) {
     if (

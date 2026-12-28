@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertSourceFiles, validSourcePath } from "./file-policy.ts";
 import type { Check } from "./preview";
 import type { Recipe } from "./studio-bridge";
 
@@ -33,13 +34,23 @@ export const recipeBody = z.object({
 });
 const source = z.string().max(36000);
 const moduleSource = source.min(1);
+const fileMap = z.record(z.string().refine(validSourcePath), moduleSource).refine((files) => {
+  try {
+    assertSourceFiles(files);
+    return true;
+  } catch {
+    return false;
+  }
+});
 export const codeBody = z
   .object({
     html: source,
     css: source,
     js: source,
     react: z.object({ app: moduleSource, view: moduleSource, logic: moduleSource }).optional(),
+    files: fileMap.optional(),
   })
+  .refine((code) => !code.files || (!code.react && !code.html && !code.js && !code.css))
   .refine((code) => !code.react || (!code.html && !code.js && !!code.css.trim()))
   .refine((code) => JSON.stringify(code).length <= 48000);
 export const ruleName = (recipe: Recipe) => "录制 · " + recipe.id;

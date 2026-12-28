@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fileSnapshot, appPath, cssPath } from "./fixtures/files-project.mjs";
 import { snapshot } from "./fixtures/react-project.mjs";
 import { report } from "../lib/report.ts";
 import { verify } from "../scripts/verify.mjs";
@@ -83,6 +84,26 @@ test("多文件报告可信投影保留 React 模块，离线校验拒绝缺失�
     { ...code, react: { ...code.react, view: undefined } },
     { ...code, react: { ...code.react, logic: "" } },
     { ...code, react: { ...code.react, extra: "unexpected" } },
+  ])
+    assert.throws(() => verify({ ...record, artifact: { ...record.artifact, payload } }), /产物/);
+});
+
+test("动态工程报告只含完整源码，离线检查拒绝路径冲突、超限和断开的模块", () => {
+  const code = fileSnapshot();
+  const record = report(run, "demo", { ...code, reference: "private" });
+  assert.deepEqual(record.artifact.payload, code);
+  assert.doesNotMatch(JSON.stringify(record), /private|never-export/);
+  assert.equal(verify(record).passed, true);
+  for (const payload of [
+    { ...code, css: "main{}" },
+    { ...code, react: snapshot().react },
+    { ...code, files: { ...code.files, [appPath]: undefined } },
+    { ...code, files: { ...code.files, [cssPath]: "" } },
+    { ...code, files: { ...code.files, "src/APP.jsx": "invalid" } },
+    { ...code, files: { ...code.files, "../app.js": "invalid" } },
+    { ...code, files: { ...code.files, "src/orphan.js": "export default 1" } },
+    { ...code, files: { ...code.files, "src/domain/count.js": undefined } },
+    { ...code, files: { ...code.files, [cssPath]: "a".repeat(36_001) } },
   ])
     assert.throws(() => verify({ ...record, artifact: { ...record.artifact, payload } }), /产物/);
 });

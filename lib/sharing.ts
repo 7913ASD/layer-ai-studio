@@ -39,7 +39,8 @@ async function readShared(db: D1Database, token: string): Promise<Source | null>
     .bind(token)
     .first<Omit<Source, "code"> & { code: string }>();
   if (!row) return null;
-  // The schema strips metadata both on the snapshot and inside React modules.
+  // Strip private metadata and reject mixed formats or invalid file paths
+  // before a snapshot becomes public or is copied into another project.
   const code = codeBody.safeParse(JSON.parse(row.code));
   if (!code.success || validateCode(code.data).some((check) => check.status !== "pass")) return null;
   return { ...row, code: code.data };
