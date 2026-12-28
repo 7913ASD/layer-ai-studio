@@ -138,7 +138,10 @@ const passes = ["页面渲染", "运行异常"].map((rule) => ({
   status: "pass",
   durationMs: 1,
 }));
-const failure = [{ ...passes[0], status: "fail", expected: "可见内容", actual: "页面空白" }, passes[1]];
+const failure = [
+  { ...passes[0], status: "fail", expected: "可见内容", actual: "页面空白" },
+  passes[1],
+];
 
 test("匿名访客只能列出、读取和修改自己的项目", async (t) => {
   const { env, DB, request, api, path, publish } = await setup(t);
@@ -535,7 +538,9 @@ test("旧快照的模型追改转换为 React，恢复原版本仍返回未经�
   const { DB, api, requests, publish } = await setup(t);
   const prev = await publish();
   const old = { html: "<h1>历史</h1>", css: "h1{}", js: "void 0" };
-  DB.prepare("UPDATE versions SET code=? WHERE id=?").bind(JSON.stringify(old), prev.artifact).run();
+  DB.prepare("UPDATE versions SET code=? WHERE id=?")
+    .bind(JSON.stringify(old), prev.artifact)
+    .run();
   assert.deepEqual((await api()).code, old);
   const upgraded = await publish(1, prev.artifact);
   assert.deepEqual(requests[1].base, old);
@@ -700,7 +705,9 @@ test("v3 旧项目增量升级时原始 JSX 逐字保留，历史版仍是固定
   const { DB, api, publish, fetch } = await setup(t);
   const initial = await publish();
   const old = v3Snapshot();
-  DB.prepare("UPDATE versions SET code=? WHERE id=?").bind(JSON.stringify(old), initial.artifact).run();
+  DB.prepare("UPDATE versions SET code=? WHERE id=?")
+    .bind(JSON.stringify(old), initial.artifact)
+    .run();
   const css = "body{margin:0}";
   changeOnce(fetch, { [cssPath]: css });
   const next = await publish(1, initial.artifact);
@@ -716,7 +723,9 @@ test("v3 旧项目增量升级时原始 JSX 逐字保留，历史版仍是固定
 test("双候选中一个非法依赖被独立拒绝，另一个可用且不会触发修复", async (t) => {
   const { api, publish, fetch } = await setup(t);
   const first = await publish();
-  changeOnce(fetch, { [logicPath]: 'import increment from "unknown-package"; export { increment };' });
+  changeOnce(fetch, {
+    [logicPath]: 'import increment from "unknown-package"; export { increment };',
+  });
   const style = { [cssPath]: "button{padding:1rem}" };
   changeOnce(fetch, style, [], 1);
   const race = await api("/runs", { ...draft(1, first.artifact), mode: "race" });
@@ -730,4 +739,114 @@ test("双候选中一个非法依赖被独立拒绝，另一个可用且不会�
   await api(path, { artifactId: good.id, checks: passes });
   assert.deepEqual((await api()).code, good.code);
   assert.equal(fetch.mock.callCount(), 3);
+});
+
+function quotaUsage(db) {
+  return db
+    .prepare("SELECT scope,used FROM quota ORDER BY scope")
+    .all()
+    .results.map((row) => row.used);
+}
+
+test("同一访客在固定窗口内可连续生成 16 次，跨窗口后恢复，其他访客独立计数", async (t) => {
+  let now = Date.parse("2026-06-30T15:56:44.700Z");
+  t.mock.method(Date, "now", () => now);
+  const { api, DB, env, publish, requests } = await setup(t);
+  let base = null;
+  for (let i = 0; i < 16; i++) base = (await publish(i, base)).artifact;
+  const blocked = await api("/runs", draft(16, base));
+  assert.equal(blocked.state, "failed");
+  assert.match(blocked.problem, /访客.*10 分钟.*北京时间 2026-07-01 00:00/);
+  assert.doesNotMatch(JSON.stringify(blocked), /visitor:|layer_sid|[a-f0-9]{64}/);
+  assert.equal(requests.length, 16);
+  assert.deepEqual(quotaUsage(DB), [16, 16, 16]);
+  const other = visitor(env);
+  const second = await other("", { title: "另一位访客" }, 201);
+  assert.equal((await other("/" + second.id + "/runs", draft())).state, "checking");
+  assert.equal(requests.length, 17);
+  now = Date.parse("2026-06-30T16:00:00.000Z");
+  await publish(16, base);
+  assert.equal(requests.length, 18);
+  assert.deepEqual(
+    quotaUsage(DB).sort((a, b) => a - b),
+    [1, 1, 16, 18, 18],
+  );
+});
+
+test("访客仅余 1 次时双方案原子拒绝，普通生成可用，自动修复不会越过上限", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-05-02T04:09:59Z"));
+  const { api, DB, publish, requests, check } = await setup(t);
+  const initial = await publish();
+  DB.prepare("UPDATE quota SET used=15").run();
+  const race = await api("/runs", { ...draft(1, initial.artifact), mode: "race" });
+  assert.equal(race.state, "failed");
+  assert.match(race.problem, /双方案.*访客.*12:10.*改用单方案/);
+  assert.deepEqual(quotaUsage(DB), [15, 15, 15]);
+  assert.equal(requests.length, 1);
+  const run = await api("/runs", draft(1, initial.artifact));
+  assert.equal(run.state, "checking");
+  const stopped = await check(run, failure);
+  assert.equal(stopped.state, "failed");
+  assert.equal(stopped.attempt, 2);
+  assert.match(stopped.problem, /未执行自动修复.*访客.*12:10/);
+  assert.doesNotMatch(stopped.problem, /改用单方案/);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(quotaUsage(DB), [16, 16, 16]);
+  assert.equal((await api()).project.current, initial.artifact);
+});
+
+test("全站每日 40 次与累计 100 次优先于访客窗口，跨日只重置每日额度", async (t) => {
+  let now = Date.parse("2026-12-31T23:58:30Z");
+  t.mock.method(Date, "now", () => now);
+  const { api, DB, publish, requests } = await setup(t);
+  const first = await publish();
+  DB.prepare(
+    "UPDATE quota SET used = CASE WHEN scope='lifetime' THEN 98 WHEN scope LIKE 'day:%' THEN 39 ELSE 15 END",
+  ).run();
+  const race = await api("/runs", { ...draft(1, first.artifact), mode: "race" });
+  assert.equal(race.state, "failed");
+  assert.match(race.problem, /双方案.*全站当日额度.*北京时间 2027-01-01 08:00.*改用单方案/);
+  assert.deepEqual(quotaUsage(DB), [39, 98, 15]);
+  const second = await publish(1, first.artifact);
+  const daily = await api("/runs", draft(2, second.artifact));
+  assert.equal(daily.state, "failed");
+  assert.match(daily.problem, /全站当日额度.*08:00/);
+  assert.doesNotMatch(daily.problem, /改用单方案|访客/);
+  assert.deepEqual(quotaUsage(DB), [40, 99, 16]);
+  now = Date.parse("2027-01-01T00:00:00Z");
+  const third = await publish(2, second.artifact);
+  assert.deepEqual(quotaUsage(DB), [40, 1, 100, 16, 1]);
+  now += 86400000;
+  const total = await api("/runs", draft(3, third.artifact));
+  assert.equal(total.state, "failed");
+  assert.match(total.problem, /全站累计额度.*调整额度/);
+  assert.doesNotMatch(total.problem, /北京时间|访客|改用单方案/);
+  assert.deepEqual(quotaUsage(DB), [40, 1, 100, 16, 1]);
+  assert.equal(requests.length, 3);
+});
+
+test("禁用全站每日额度时不虚报重试时间，也不创建任何配额计数", async (t) => {
+  const { api, DB, requests } = await setup(t, { LAYER_DAILY_LIMIT: "0" });
+  const run = await api("/runs", draft());
+  assert.equal(run.state, "failed");
+  assert.match(run.problem, /全站每日额度不足.*调整额度/);
+  assert.doesNotMatch(run.problem, /北京时间/);
+  assert.deepEqual(quotaUsage(DB), []);
+  assert.equal(requests.length, 0);
+});
+
+test("同一访客跨项目并发争用最后一次额度，三个计数器只增加一次", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-05-02T04:12:30Z"));
+  const { api, request, DB, publish, requests } = await setup(t);
+  const seed = await publish();
+  const other = await request("", { title: "并发项目" }, 201);
+  DB.prepare("UPDATE quota SET used=15").run();
+  const runs = await Promise.all([
+    api("/runs", draft(1, seed.artifact)),
+    request("/" + other.id + "/runs", draft()),
+  ]);
+  assert.deepEqual(runs.map((r) => r.state).sort(), ["checking", "failed"]);
+  assert.match(runs.find((r) => r.state === "failed").problem, /访客.*12:20/);
+  assert.deepEqual(quotaUsage(DB), [16, 16, 16]);
+  assert.equal(requests.length, 2);
 });

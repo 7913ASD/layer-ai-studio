@@ -80,7 +80,15 @@ function Brand({ click, disabled }: { click: () => void; disabled?: boolean }) {
     </button>
   );
 }
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+function Modal({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = box.current;
@@ -138,7 +146,8 @@ function Help({ close }: { close: () => void }) {
         </p>
         <p>
           从历史记录选择旧版，确认恢复后即可从该版继续创作。当前浏览器凭匿名 Cookie 找回项目，清除
-          Cookie 或换设备会失去入口。预览中输入的临时数据不会随版本保存。
+          Cookie
+          或换设备会失去入口。支持本地保存的应用会在此浏览器按项目保留数据，刷新后可继续使用。分享、导出和验收回放均不携带这些数据。
         </p>
         <h3>
           <DownloadIcon />
@@ -146,8 +155,9 @@ function Help({ close }: { close: () => void }) {
         </h3>
         <p>
           在「源码」中查看项目依赖。点击「编辑源码」可添加、修改或删除源文件，通过验收后保存为新版本。点击「导出
-          React ZIP」，解压后检查源码，用 Node.js 22.12 或更新版本依次运行 <code>npm install</code> 和{" "}
-          <code>npm run dev</code>。旧版 HTML 项目可先点击「升级 React」，确认并发送需求后生成新版本。
+          React ZIP」，解压后检查源码，用 Node.js 22.12 或更新版本依次运行 <code>npm install</code>{" "}
+          和 <code>npm run dev</code>。旧版 HTML 项目可先点击「升级
+          React」，确认并发送需求后生成新版本。
         </p>
         <h3>
           <Box />
@@ -155,9 +165,11 @@ function Help({ close }: { close: () => void }) {
         </h3>
         <p>
           需求、用于追改的代码和必要的修复反馈会发送给
-          DeepSeek。导出的项目脱离了预览沙箱，运行前请检查源码。请只使用虚构数据，勿粘贴密钥或内部日志。预览限制外部网络访问。每
-          10 分钟最多 5 次模型调用，自动修复也会计入。双方案占 2
-          次，只保存你选中的版本。全站另有总量限制。
+          DeepSeek。导出的项目脱离了预览沙箱，运行前请检查源码。请只使用虚构数据，勿粘贴密钥或内部日志。预览限制外部网络访问。
+        </p>
+        <p>
+          每位访客每 10 分钟最多调用模型 16 次，逢整十分钟重置。双方案占 2 次，只保存你选中的版本。
+          自动修复另计 1 次。全站还有每日和累计额度，每日额度在北京时间 08:00 重置。
         </p>
         <p>分享会公开所选版本的页面和代码。撤销后原链接失效，已复制的副本仍可用。</p>
         <button className="primary" onClick={close}>
@@ -201,7 +213,8 @@ function Composer({
       ref.current?.focus();
       return;
     }
-    const scenario = choose === "requests-v1" && /日志|请求/.test(value) ? "requests-v1" : "generic";
+    const scenario =
+      choose === "requests-v1" && /日志|请求/.test(value) ? "requests-v1" : "generic";
     void s.submit(
       value.trim(),
       scenario,
@@ -330,7 +343,9 @@ function Home({ studio: s, help }: { studio: Studio; help: () => void }) {
           <button
             className="soft jumpGallery"
             onClick={() =>
-              document.getElementById("works")?.scrollIntoView({ block: "center", behavior: "smooth" })
+              document
+                .getElementById("works")
+                ?.scrollIntoView({ block: "center", behavior: "smooth" })
             }
           >
             <Box />
@@ -458,6 +473,9 @@ function Checks({
         )}
       </div>
       <p>{run.problem || run.summary}</p>
+      {record.artifact && code?.checkedFiles && (
+        <p>预览和工程导出已应用兼容修复。此处的检查结果及报告源码仍对应当时保存的原版。</p>
+      )}
       {record.artifact && code && active?.scenario === "requests-v2" && (
         <Counterexample code={code} onAsk={onAsk} isHistorical={isHistorical} />
       )}
@@ -469,7 +487,11 @@ function Checks({
             ? "未调用模型"
             : "用量未返回"}{" "}
         ·{" "}
-        {run.mode === "remix" ? "副本" : run.scenario === "generic" ? "基础检查" : "含合成数据交互测试"}
+        {run.mode === "remix"
+          ? "副本"
+          : run.scenario === "generic"
+            ? "基础检查"
+            : "含合成数据交互测试"}
         {run.checks.some((c) => c.rule.startsWith("录制 · ")) ? " · 已回放录制用例" : ""}
       </p>
       {!!run.checks.length && <p>结果仅覆盖以下步骤。</p>}
@@ -485,7 +507,11 @@ function Checks({
             </h3>
             {tests.map((c, i) => (
               <div className="checkItem" key={i}>
-                {c.status === "pass" ? <Check className="green" /> : <AlertCircle className="red" />}
+                {c.status === "pass" ? (
+                  <Check className="green" />
+                ) : (
+                  <AlertCircle className="red" />
+                )}
                 <div>
                   <strong>
                     {c.rule.startsWith("录制 · ")
@@ -849,7 +875,11 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
                 <Monitor />
                 预览
               </button>
-              <button aria-pressed={panel === "code"} disabled={!code} onClick={() => setPanel("code")}>
+              <button
+                aria-pressed={panel === "code"}
+                disabled={!code}
+                onClick={() => setPanel("code")}
+              >
                 <CodeXml />
                 源码
               </button>
@@ -971,6 +1001,7 @@ function Workspace({ studio: s, help }: { studio: Studio; help: () => void }) {
             {code ? (
               <LiveCanvas
                 key={active?.id + "-" + reload}
+                projectId={s.selected ? undefined : d.project.id}
                 code={code}
                 mode={s.selected ? "preview" : mode}
                 onMode={setMode}

@@ -16,7 +16,7 @@ export function report(run: Run, versionId?: string, code?: AppCode | null) {
           html: code.html,
           css: code.css,
           js: code.js,
-          ...(code.files && { files: code.files }),
+          ...(code.files && { files: code.checkedFiles ?? code.files }),
           ...(code.react && {
             react: { app: code.react.app, view: code.react.view, logic: code.react.logic },
           }),

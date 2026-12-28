@@ -1,3 +1,4 @@
+import { compatibleSnapshot } from "./snapshot-compat";
 import { z } from "zod";
 import { shareRoute } from "./sharing";
 import { liveResponse, type Emit } from "./live-response";
@@ -82,14 +83,24 @@ function limit(v: string | undefined, fallback: number) {
   return v && /^\d+$/.test(v) ? Math.min(500, Number(v)) : fallback;
 }
 
-// An atomic insert reserves all three counters or none, including simultaneous requests.
-async function reserve(db: D1Database, env: Env, owner: string, count: 1 | 2 = 1) {
+const dayMs = 86_400_000;
+const visitorMs = 600_000;
+
+function nextWindow(now: number, windowMs: number) {
+  const reset = (Math.floor(now / windowMs) + 1) * windowMs;
+  // Absolute times remain meaningful when a saved run is revisited later.
+  return new Date(reset + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+}
+
+// One atomic insert reserves all three counters or none, including simultaneous requests.
+async function reserve(db: D1Database, env: Env, owner: string, count: 1 | 2) {
   const now = Date.now();
   const scopes = [
     "lifetime",
-    "day:" + Math.floor(now / 86400000),
-    "visitor:" + owner + ":" + Math.floor(now / 600000),
+    "day:" + Math.floor(now / dayMs),
+    "visitor:" + owner + ":" + Math.floor(now / visitorMs),
   ];
+  const caps = [limit(env.LAYER_TOTAL_LIMIT, 100), limit(env.LAYER_DAILY_LIMIT, 40), 16];
   const r = await db
     .prepare(
       `WITH caps(k,n) AS (VALUES (?,?),(?,?),(?,?))
@@ -98,18 +109,27 @@ async function reserve(db: D1Database, env: Env, owner: string, count: 1 | 2 = 1
       SELECT 1 FROM caps AS cap LEFT JOIN quota AS q ON cap.k=q.scope WHERE coalesce(q.used,0)+?>cap.n
     ) ON CONFLICT(scope) DO UPDATE SET used=used+excluded.used`,
     )
-    .bind(
-      scopes[0],
-      limit(env.LAYER_TOTAL_LIMIT, 100),
-      scopes[1],
-      limit(env.LAYER_DAILY_LIMIT, 40),
-      scopes[2],
-      5,
-      count,
-      count,
-    )
+    .bind(scopes[0], caps[0], scopes[1], caps[1], scopes[2], caps[2], count, count)
     .run();
-  return r.meta.changes === 3;
+  if (r.meta.changes === 3) return null;
+
+  // Explain a rejection only after the write has refused it. Never expose a
+  // scope key or use this read to authorize another request.
+  const { results } = await db
+    .prepare("SELECT scope,used FROM quota WHERE scope IN (?,?,?)")
+    .bind(...scopes)
+    .all<{ scope: string; used: number }>();
+  const used = new Map(results.map((row) => [row.scope, row.used]));
+  const left = scopes.map((scope, i) => caps[i] - (used.get(scope) ?? 0));
+  const single = count === 2 && left.every((n) => n >= 1) ? "当前可改用单方案。" : "";
+  // Prefer the longest blocking limit when more than one is exhausted.
+  if (left[0] < count) return "全站累计额度不足，需调整额度后再试。" + single;
+  if (caps[1] < count) return "全站每日额度不足，需调整额度后再试。" + single;
+  const daily = left[1] < count;
+  const cause = daily ? "全站当日额度不足" : "当前访客的 10 分钟额度不足";
+  return (
+    cause + "，请在北京时间 " + nextWindow(now, daily ? dayMs : visitorMs) + " 后再试。" + single
+  );
 }
 
 function attach(r: Row, arr: Check[]): Finding[] {
@@ -136,7 +156,9 @@ function fileChanges(base: AppCode | undefined, files: Record<string, string>) {
     (path) => Object.hasOwn(before, path) && before[path] !== files[path],
   ).length;
   const removed = Object.keys(before).filter((path) => !Object.hasOwn(files, path)).length;
-  return "共 " + paths.length + " 个文件 · 新增 " + added + " · 修改 " + changed + " · 删除 " + removed;
+  return (
+    "共 " + paths.length + " 个文件 · 新增 " + added + " · 修改 " + changed + " · 删除 " + removed
+  );
 }
 
 function inspector(prompt: string, base: Scenario | undefined, requested: Scenario): Scenario {
@@ -216,19 +238,26 @@ async function route(
     if (!changed.meta.changes) throw conflict();
     return send({ recipes: body.recipes, revision: body.revision + 1 });
   }
-  const version = async (vid: string) => {
-    const v = await q("SELECT code,scenario FROM versions WHERE project=? AND id=?", id, vid).first<{
+  const version = async (vid: string, includeOriginal = false) => {
+    const v = await q(
+      "SELECT code,scenario FROM versions WHERE project=? AND id=?",
+      id,
+      vid,
+    ).first<{
       code: string;
       scenario: Scenario;
     }>();
     if (!v) throw unknown();
-    return { code: JSON.parse(v.code) as AppCode, scenario: v.scenario };
+    return {
+      code: compatibleSnapshot(JSON.parse(v.code) as AppCode, includeOriginal),
+      scenario: v.scenario,
+    };
   };
   if (!area && method === "DELETE") {
     await q("DELETE FROM projects WHERE id=? AND owner=?", id, owner).run();
     return send({ deleted: true });
   }
-  if (area === "versions" && item && get) return send(await version(item));
+  if (area === "versions" && item && get) return send(await version(item, true));
   if (area === "restore" && !item && post) {
     const { versionId, revision } = z
       .object({ versionId: z.string().uuid(), revision: z.number().int() })
@@ -283,7 +312,9 @@ async function route(
       recipes: currentRecipes,
       versions: versions.results,
       runs: (runs.results as Row[]).reverse().map((row) => strip(row, currentRecipes)),
-      code: active.results[0] ? JSON.parse((active.results[0] as { code: string }).code) : null,
+      code: active.results[0]
+        ? compatibleSnapshot(JSON.parse((active.results[0] as { code: string }).code), true)
+        : null,
     });
   }
   if (area !== "runs") throw unknown();
@@ -337,7 +368,12 @@ async function route(
       )
       .join(" · ")
       .slice(0, 900);
-    if (r.mode === "manual" || r.mode === "race" || r.attempt >= 2 || Date.now() - r.created > 68000)
+    if (
+      r.mode === "manual" ||
+      r.mode === "race" ||
+      r.attempt >= 2 ||
+      Date.now() - r.created > 68000
+    )
       return fail(r, "检查未通过，未替换可用版本。" + feedback.slice(0, 180), checks);
     const claim = await q(
       `UPDATE runs SET state='generating',attempt=2,checks=?,updated=?,artifact=NULL,candidate=NULL
@@ -368,8 +404,12 @@ async function route(
     reference?: AppCode,
   ): Promise<Response> {
     if (!env.DEEPSEEK_API_KEY) return fail(r, "模型尚未配置。请在服务端设置密钥。");
-    if (!(await reserve(db, env, owner, r.mode === "race" ? 2 : 1)))
-      return fail(r, "已达到当前体验额度，稍后可再试。已保存的版本仍可使用。");
+    const blocked = await reserve(db, env, owner, r.mode === "race" ? 2 : 1);
+    if (blocked) {
+      const context =
+        r.mode === "race" ? "双方案需要 2 次调用。" : r.attempt > 1 ? "未执行自动修复。" : "";
+      return fail(r, context + blocked + "已保存的版本仍可使用。");
+    }
     if (r.mode === "race") return produceRace(r, base);
     event("已预留 1 次调用", r.attempt > 1 ? "自动修复" : "DeepSeek · Flash");
     const start = Date.now();
@@ -394,7 +434,7 @@ async function route(
           (usage.input + usage.output) +
           " tokens",
       );
-      const checks = attach(r, validateCode(draft));
+      const checks = attach(r, validateCode(draft, r.base ? "" : r.prompt));
       await q("UPDATE runs SET tokens=tokens+? WHERE id=?", usage.input + usage.output, r.id).run();
       if (checks.some((c) => c.attempt === r.attempt && c.status !== "pass"))
         return repair(r, checks, draft, reference);
@@ -431,7 +471,8 @@ async function route(
           durationMs: Date.now() - start,
         },
       ]);
-      if (["truncated", "invalid_output"].includes(err.code)) return repair(r, checks, base, reference);
+      if (["truncated", "invalid_output"].includes(err.code))
+        return repair(r, checks, base, reference);
       return fail(r, err.message, checks);
     }
   }
@@ -457,7 +498,7 @@ async function route(
               ? (size) => event(label, size.toLocaleString() + " 字符", "branch" + i)
               : undefined,
           });
-          const issue = validateCode(code).find((c) => c.status !== "pass");
+          const issue = validateCode(code, r.base ? "" : r.prompt).find((c) => c.status !== "pass");
           const tokens = usage.input + usage.output;
           event(
             label,
@@ -518,9 +559,11 @@ async function route(
       req.requestId,
     ).first<string>("id");
     if (existing) return result(existing);
-    if (project.current !== req.baseVersionId || project.revision !== req.revision) throw conflict();
+    if (project.current !== req.baseVersionId || project.revision !== req.revision)
+      throw conflict();
     const base = project.current ? await version(project.current) : undefined;
-    if (req.mode === "manual" && (!base || !req.code)) throw new Problem(400, "请从已有版本开始编辑。");
+    if (req.mode === "manual" && (!base || !req.code))
+      throw new Problem(400, "请从已有版本开始编辑。");
     if (
       req.mode === "manual" &&
       !req.code?.files &&
@@ -601,7 +644,8 @@ async function route(
     const pick = choices.find((o) => o.id === body.artifactId);
     if (!pick?.code || pick.error || r.revision !== project.revision) throw conflict();
     const staticTests = validateCode(pick.code);
-    if (staticTests.some((c) => c.status !== "pass")) throw new Problem(400, "此方案未通过结构检查。");
+    if (staticTests.some((c) => c.status !== "pass"))
+      throw new Problem(400, "此方案未通过结构检查。");
     const pinned = await q(
       `UPDATE runs SET artifact=?,candidate=?,checks=?,summary=? WHERE project=? AND id=? AND state='checking' AND artifact=?`,
       pick.id,
@@ -634,7 +678,9 @@ async function route(
     ["页面渲染", "运行异常"].every((name) =>
       observed.some((c) => c.source === "browser" && c.rule === name),
     ) &&
-    recipes.every((rec) => observed.some((c) => c.source === "browser" && c.rule === ruleName(rec))) &&
+    recipes.every((rec) =>
+      observed.some((c) => c.source === "browser" && c.rule === ruleName(rec)),
+    ) &&
     required.every((v) => observed.some((c) => c.source === "fixture" && c.rule === v.rule));
   if (!sufficient && !observed.some((c) => c.status !== "pass"))
     throw new Problem(400, "检查项不完整，请刷新后重试。");

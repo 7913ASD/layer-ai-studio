@@ -1,3 +1,4 @@
+import { compatibleSnapshot } from "./snapshot-compat";
 import { z } from "zod";
 import { codeBody } from "./acceptance";
 import { gallery } from "./gallery";
@@ -43,7 +44,7 @@ async function readShared(db: D1Database, token: string): Promise<Source | null>
   // before a snapshot becomes public or is copied into another project.
   const code = codeBody.safeParse(JSON.parse(row.code));
   if (!code.success || validateCode(code.data).some((check) => check.status !== "pass")) return null;
-  return { ...row, code: code.data };
+  return { ...row, code: compatibleSnapshot(code.data) };
 }
 
 async function remix(db: D1Database, owner: string, data: unknown) {

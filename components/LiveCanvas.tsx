@@ -33,9 +33,12 @@ import {
   type Selection,
   type Step,
 } from "@/lib/studio-bridge";
+import { sourceFiles } from "@/lib/project-files";
+import { attachStorage } from "@/lib/preview-support";
 import "./live.css";
 
 type Props = {
+  projectId?: string;
   code: AppCode;
   mode: "preview" | "edit" | "record";
   onMode: (mode: Props["mode"]) => void;
@@ -873,17 +876,38 @@ function Recorder({ code, recipes, onRecipes, onMode, locked }: Props) {
     </div>
   );
 }
-export function LiveCanvas(props: Props) {
-  const [history, setHistory] = useState<History>([]);
-  if (props.mode === "preview")
-    return (
+function ProjectPreview({ code, projectId }: Pick<Props, "code" | "projectId">) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const persistent =
+    projectId &&
+    (code.files || code.react) &&
+    Object.values(sourceFiles(code)).some((source) => /\blocalStorage\b/.test(source));
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame || !projectId || !persistent) return;
+    const store = attachStorage(frame, projectId, () => setUnavailable(true));
+    frame.srcdoc = previewDocument(code, store.settings);
+    return store.close;
+  }, [code, projectId, persistent]);
+  return (
+    <>
+      {unavailable && <p role="status">浏览器未能保存本地数据，刷新后本次操作可能丢失。</p>}
       <iframe
+        ref={ref}
         title="应用预览"
         referrerPolicy="no-referrer"
         sandbox="allow-scripts"
-        srcDoc={previewDocument(props.code)}
+        srcDoc={persistent ? undefined : previewDocument(code)}
       />
-    );
+    </>
+  );
+}
+
+export function LiveCanvas(props: Props) {
+  const [history, setHistory] = useState<History>([]);
+  if (props.mode === "preview")
+    return <ProjectPreview code={props.code} projectId={props.projectId} />;
   return (
     <div className="lc-root">
       {props.mode === "edit" ? (

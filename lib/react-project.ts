@@ -31,7 +31,10 @@ function checkTree(root: Program) {
   const pending: Node[] = [root];
   while (pending.length) {
     const node = pending.pop()!;
-    assert(!["ImportExpression", "MetaProperty"].includes(node.type), "不支持动态模块或 import.meta");
+    assert(
+      !["ImportExpression", "MetaProperty"].includes(node.type),
+      "不支持动态模块或 import.meta",
+    );
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) {
         for (const child of value) if (child?.type) pending.push(child);
@@ -74,6 +77,7 @@ function checkStyle(path: string, css: string) {
 
 export type BuildPlan = {
   script: string;
+  gridProbe: boolean;
   css: string;
   dependencies: Record<string, string>;
   order: string[];
@@ -231,7 +235,8 @@ export function analyzeProject(files: Record<string, string>): BuildPlan {
     lines.push("modules.set(" + JSON.stringify(path) + "," + expr + ");");
   }
   lines.push('LayerRuntime.mount(modules.get("src/App.jsx").default);');
-  const plan = { script: lines.join("\n"), css: styles.join("\n"), dependencies, order };
+  const gridProbe = modules.get("src/logic/mergeGrid.js")?.exports.has("move") ?? false;
+  const plan = { gridProbe, script: lines.join("\n"), css: styles.join("\n"), dependencies, order };
   plans.set(files, { fingerprint, plan });
   return plan;
 }
@@ -239,7 +244,29 @@ export function analyzeProject(files: Record<string, string>): BuildPlan {
 declare const __LAYER_REACT_RUNTIME__: string;
 declare const __LAYER_PACKAGE_BUNDLES__: Record<string, string>;
 
-export function previewScript(plan: BuildPlan) {
+// Run the pure movement contract only inside a disposable acceptance iframe.
+// No random placement here: a newly spawned tile may validly occupy any free cell.
+const gridCheck = `
+(() => {
+  const { move } = modules.get("src/logic/mergeGrid.js");
+  const original = [[2,0,2,0],[0,0,2,0],[2,0,2,8],[0,0,2,0]];
+  for (const [dir, expected] of [
+    ["up", [[4,0,4,8],[0,0,4,0],[0,0,0,0],[0,0,0,0]]],
+    ["down", [[0,0,0,0],[0,0,0,0],[0,0,4,0],[4,0,4,8]]]
+  ]) {
+    const copy = original.map(row => row.slice());
+    const result = move(copy, dir);
+    if (JSON.stringify(result?.board) !== JSON.stringify(expected) ||
+        result?.gained !== 12 || !result.changed || JSON.stringify(copy) !== JSON.stringify(original))
+      throw Error(dir + " 移动验收失败：使用原列、每块只合并一次，move 只返回 board、gained、changed，随机出块放在外部");
+  }
+  const stopped = move([[4,0,2,0],[0,0,4,0],[0,0,0,0],[0,0,0,0]], "up");
+  if (stopped.changed !== false || stopped.gained !== 0)
+    throw Error("无效移动不应加分或触发出块");
+})();
+`;
+
+export function previewScript(plan: BuildPlan, checking = false) {
   const runtime = typeof __LAYER_REACT_RUNTIME__ === "string" ? __LAYER_REACT_RUNTIME__ : "";
   const bundles = typeof __LAYER_PACKAGE_BUNDLES__ === "object" ? __LAYER_PACKAGE_BUNDLES__ : {};
   if (!runtime) return 'throw Error("React preview runtime missing")';
@@ -249,7 +276,14 @@ export function previewScript(plan: BuildPlan) {
     return chunk;
   });
   // The compiler only produces text. No eval, blob URL, CDN, or host execution.
-  return ["(()=>{", runtime, ...chunks, plan.script, "})();"]
+  return [
+    "(()=>{",
+    runtime,
+    ...chunks,
+    plan.script,
+    checking && plan.gridProbe ? gridCheck : "",
+    "})();",
+  ]
     .join("\n")
     .replace(/<\/script/gi, "<\\/script");
 }

@@ -1,4 +1,5 @@
 import { analyzeProject, previewScript, type ReactSource } from "./react-project.ts";
+import { sandboxSupport, type PreviewStorage } from "./preview-support.ts";
 import { legacySources } from "./file-policy.ts";
 
 export type AppCode = {
@@ -7,6 +8,8 @@ export type AppCode = {
   js: string;
   react?: ReactSource;
   files?: Record<string, string>;
+  /** Original source for an owner-only historical check report. */
+  checkedFiles?: Record<string, string>;
 };
 function planFor(code: AppCode) {
   if (code.files) return analyzeProject(code.files);
@@ -32,9 +35,14 @@ function structureIssue(code: AppCode): string {
   let { css, html, js } = code;
   const project = code.files !== undefined || code.react !== undefined;
   if (project) {
-    if (html || js || (code.files !== undefined && (!code.files || code.react !== undefined || css)))
+    if (
+      html ||
+      js ||
+      (code.files !== undefined && (!code.files || code.react !== undefined || css))
+    )
       return "请只提交一份 React 源码，不能混入旧版字段";
-    if (code.react !== undefined && (!code.react || !css.trim())) return "旧版 React 项目缺少有效源码";
+    if (code.react !== undefined && (!code.react || !css.trim()))
+      return "旧版 React 项目缺少有效源码";
     try {
       const plan = planFor(code);
       if (!plan) return "缺少 React 项目";
@@ -49,11 +57,11 @@ function structureIssue(code: AppCode): string {
       return error instanceof Error ? error.message : "React 源码无法编译";
     }
     if (
-      /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|eval|Function|require|localStorage|sessionStorage)\b/.test(
+      /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|eval|Function|require|sessionStorage)\b/.test(
         js,
       )
     )
-      return "请使用 React 渲染，不支持注入 HTML、动态执行或访问浏览器存储";
+      return "请使用 React 渲染，不支持注入 HTML、动态执行或访问 sessionStorage";
     if (/url\(\s*["']?(?!data:image\/|#)[^"'\s)]/i.test(css)) return "样式只能使用内联图片";
   }
   if (!html.trim() && !js.trim()) return "缺少页面内容";
@@ -90,16 +98,51 @@ function structureIssue(code: AppCode): string {
   return "";
 }
 
-export function validateCode(code: AppCode): Check[] {
+const todoIds = ["todo-input", "todo-add", "todo-row", "todo-toggle", "todo-delete"];
+function hasTaskControls(code: AppCode) {
+  const files = Object.values(code.files ?? {});
+  return todoIds.every((label) => files.some((source) => source.includes(label)));
+}
+
+// Do not silently pass a render-only check when a first generation promised
+// the full control set. Follow-up edits and older snapshots can change UI.
+function missingContract(code: AppCode, request: string) {
+  if (!request || !code.files) return "";
+  if (
+    /待办|todo\b|to-do\b|任务清单/i.test(request) &&
+    /新增|添加/.test(request) &&
+    /删除/.test(request) &&
+    /完成/.test(request)
+  ) {
+    if (!hasTaskControls(code)) return "待办验收缺少控件，请提供 data-testid " + todoIds.join("、");
+    if (
+      /刷新|重开|持久化/.test(request) &&
+      !/不要保存|不保存|不要持久化/.test(request) &&
+      !Object.values(code.files).some((s) => /localStorage\s*\.\s*setItem/.test(s))
+    )
+      return "请从 localStorage 读取任务和完成状态，并在变动后用 localStorage.setItem 保存。";
+  }
+  if (
+    /2048/.test(request) &&
+    /游戏|方向键|合并/.test(request) &&
+    !analyzeProject(code.files).gridProbe
+  )
+    return "移动验收需要 src/logic/mergeGrid.js 具名导出纯函数 move(board, dir)，在界面里调用它。";
+  return "";
+}
+
+export function validateCode(code: AppCode, firstRequest = ""): Check[] {
   const start = Date.now();
-  const issue = structureIssue(code);
+  const issue = structureIssue(code) || missingContract(code, firstRequest);
   return [
     {
       rule: "页面结构与资源",
       source: "server",
       status: issue ? "fail" : "pass",
       expected:
-        code?.files || code?.react ? "React 组件与业务模块可独立编译" : "独立运行的 HTML、CSS 和 JS",
+        code?.files || code?.react
+          ? "React 组件与业务模块可独立编译"
+          : "独立运行的 HTML、CSS 和 JS",
       actual: issue || "结构检查通过",
       durationMs: Date.now() - start,
     },
@@ -109,10 +152,13 @@ export function validateCode(code: AppCode): Check[] {
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
 
-function documentFor(code: AppCode, probe = ""): string {
+function documentFor(code: AppCode, probe = "", storage?: PreviewStorage): string {
   const project = planFor(code);
   const html = project ? '<div id="root"></div>' : code.html;
-  const js = project ? previewScript(project) : code.js;
+  const js = project
+    ? sandboxSupport(/\blocalStorage\b/.test(project.script), storage) +
+      previewScript(project, !!probe)
+    : code.js;
   const css = project?.css ?? code.css;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
@@ -124,8 +170,12 @@ ${js}
 }
 
 /** Use only as srcDoc of an iframe sandboxed with allow-scripts alone. */
-export function previewDocument(code: AppCode): string {
-  return documentFor(structureIssue(code) ? { html: "页面未通过结构检查", css: "", js: "" } : code);
+export function previewDocument(code: AppCode, storage?: PreviewStorage): string {
+  return documentFor(
+    structureIssue(code) ? { html: "页面未通过结构检查", css: "", js: "" } : code,
+    "",
+    storage,
+  );
 }
 
 // Synthetic inputs and independent expected observations from acceptance.json.
@@ -188,7 +238,7 @@ export function plan(scenario: Scenario) {
 const probeScript = String.raw`
 (() => {
   const script = document.currentScript
-  const { id, actions, v2, input } = JSON.parse(script.dataset.config)
+  const { id, actions, v2, input, todos } = JSON.parse(script.dataset.config)
   script.remove()
   const { port1, port2 } = new MessageChannel()
   const report = port1.postMessage.bind(port1)
@@ -280,11 +330,35 @@ const probeScript = String.raw`
       .slice(0, 6).map(row => row.dataset.requestId + "/" + row.dataset.status).sort()
     return brief(read("total") + " 次 · " + read("rate") + " · " + (details.join(" ") || "无明细"))
   }
+  async function checkTasks() {
+    const field = element("todo-input", "input")
+    const sample = "Layer-" + id.slice(0, 8)
+    const rows = () => Array.from(document.querySelectorAll('[data-testid="todo-row"]'))
+      .filter(row => shown(row) && row.innerText.includes(sample))
+    const inputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set
+    inputValue.call(field, sample)
+    changed(field)
+    await wait(40)
+    element("todo-add").click()
+    await wait(60)
+    if (rows().length !== 1 || element("todo-input", "input").value.trim()) throw Error("待办提交后应立即显示一条新任务并清空输入")
+    const box = () => rows()[0]?.querySelector('input[data-testid="todo-toggle"]')
+    if (!box() || box().checked) throw Error("待办新任务应为未完成")
+    box().click()
+    await wait(60)
+    if (!box()?.checked) throw Error("待办完成状态未更新")
+    rows()[0].querySelector('[data-testid="todo-delete"]')?.click()
+    await wait(60)
+    if (rows().length) throw Error("待办删除操作未移除任务")
+  }
   window.addEventListener("load", async () => {
     await wait(100)
     const visible = rendered()
     const renderMs = now() - begin
     const observations = []
+    if (todos && !error) {
+      try { await checkTasks() } catch (e) { record(e.message || "待办操作失败") }
+    }
     for (const action of actions) {
       const started = now()
       let actual
@@ -330,6 +404,7 @@ export async function checkCandidate(code: AppCode, scenario: Scenario): Promise
   const config = JSON.stringify({
     id,
     actions: steps.map((s) => s.action),
+    todos: hasTaskControls(code),
     v2: scenario === "requests-v2",
     input: Object.fromEntries(
       steps.flatMap(({ action: { paste } }) => (paste ? [[paste, fixtures[paste]]] : [])),

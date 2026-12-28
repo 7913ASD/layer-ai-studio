@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Detail, Project, Run, Scenario, Version } from "./types";
 import { checkCandidate, type AppCode, type Check } from "./preview";
 import { replayRecipe, type Recipe } from "./studio-bridge";
+import { forgetPreview } from "./preview-support";
 import { consumeStream, type Emit } from "./live-response";
 import type { Choice, Trace } from "./types";
 export type RaceCandidate = Choice & { observed: Check[] };
@@ -470,6 +471,7 @@ export function useStudio() {
     if (!confirm("删除项目会清除它的所有版本和对话，确定删除吗？")) return;
     try {
       await api("/" + id, undefined, "DELETE");
+      forgetPreview(id);
       await list();
     } catch (e) {
       setError(message(e));
