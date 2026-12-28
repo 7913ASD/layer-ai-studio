@@ -85,6 +85,9 @@ const message = (e: unknown) =>
       : "请求未完成，请稍后重试。";
 const getId = () => /^#p\/([a-f0-9-]{36})$/.exec(location.hash)?.[1] || "";
 export function useStudio() {
+  // Prevent server-rendered fields from accepting text that would be lost
+  // when React hydrates, or a first submission racing initial navigation.
+  const [initialized, setInitialized] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [phase, setPhase] = useState<Phase>("");
@@ -316,7 +319,10 @@ export function useStudio() {
       void navigate(getId(), false);
     };
     // Start once after the dev Strict Mode setup/teardown pair.
-    const timer = setTimeout(load, 0);
+    const timer = setTimeout(() => {
+      load();
+      setInitialized(true);
+    }, 0);
     window.addEventListener("popstate", load);
     return () => {
       mounted.current = false;
@@ -470,6 +476,7 @@ export function useStudio() {
     }
   };
   return {
+    initialized,
     projects,
     ensureSession: async () => {
       await firstVisit.current?.catch(() => {});

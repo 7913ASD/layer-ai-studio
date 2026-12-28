@@ -232,7 +232,7 @@ function Composer({
         maxLength={1800}
         rows={3}
         aria-label={home ? "描述你的应用" : "继续修改应用"}
-        disabled={!!s.phase || locked}
+        disabled={!s.initialized || !!s.phase || locked}
         placeholder={
           home
             ? "描述你的想法，例如「做一个可以跟踪每周支出的记账工具」"
@@ -262,7 +262,7 @@ function Composer({
             className="raceToggle"
             aria-pressed={race}
             title="两个设计方向并行生成，使用 2 次模型调用"
-            disabled={locked || !!s.phase}
+            disabled={!s.initialized || locked || !!s.phase}
             onClick={() => setRace(!race)}
           >
             <Split />
@@ -274,7 +274,7 @@ function Composer({
           aria-label={home ? "生成应用" : "发送修改"}
           title="Enter 发送，Shift + Enter 换行"
           className="primary send"
-          disabled={!!s.phase || locked || (!home && !value.trim())}
+          disabled={!s.initialized || !!s.phase || locked || (!home && !value.trim())}
           onClick={send}
         >
           {s.phase ? <LoaderCircle className="spin" /> : home ? <Sparkles /> : <Send />}
